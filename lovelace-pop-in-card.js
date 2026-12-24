@@ -1,0 +1,624 @@
+/*
+ * Pop-in Card for Home Assistant
+ *
+ * A section that holds named panels (any card) and slides one in on demand.
+ * A panel can pop in on a command from a tile (a browser event, so it only
+ * affects the device you tapped on) or on a trigger entity such as a doorbell
+ * sensor. Panels that slide out are removed from the page, so a camera stream
+ * really stops. An optional default panel is shown when nothing else is.
+ *
+ * https://github.com/wmandra/lovelace-pop-in-card
+ */
+
+const PI_VERSION = "0.1.0";
+
+const PI_DEFAULTS = {
+  slide: 350,
+  from: "right",
+  close_button: true,
+};
+
+const PI_FROM = ["right", "left", "top", "bottom"];
+
+/* ---------- helpers ---------- */
+
+function piIsObject(v) {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+function piList(v) {
+  return (Array.isArray(v) ? v : [v]).map(String);
+}
+
+function piNormalize(config) {
+  if (!piIsObject(config)) throw new Error("Invalid configuration");
+  const out = { ...config };
+  if (!Array.isArray(out.panels) || out.panels.length === 0) {
+    throw new Error("'panels' must be a list with at least one panel");
+  }
+  const names = new Set();
+  out.panels = out.panels.map((p, i) => {
+    if (!piIsObject(p)) throw new Error(`Panel ${i + 1} must be a mapping`);
+    if (typeof p.name !== "string" || !p.name) throw new Error(`Panel ${i + 1} needs a 'name'`);
+    if (names.has(p.name)) throw new Error(`Panel name '${p.name}' is used twice`);
+    names.add(p.name);
+    if (!piIsObject(p.card) || typeof p.card.type !== "string") {
+      throw new Error(`Panel '${p.name}' needs a 'card' with a 'type'`);
+    }
+    const panel = { ...p };
+    if (p.trigger !== undefined) {
+      if (!piIsObject(p.trigger) || typeof p.trigger.entity !== "string" || !p.trigger.entity) {
+        throw new Error(`Panel '${p.name}': 'trigger' needs an 'entity'`);
+      }
+      const t = { ...p.trigger };
+      if (t.state !== undefined) t.state = piList(t.state);
+      if (t.not_state !== undefined) t.not_state = piList(t.not_state);
+      if (t.state === undefined && t.not_state === undefined) t.state = ["on"];
+      panel.trigger = t;
+    }
+    panel.priority = Number(p.priority) || 0;
+    panel.hold = Math.max(0, Number(p.hold) || 0);
+    panel.timeout = Math.max(0, Number(p.timeout) || 0);
+    return panel;
+  });
+  if (out.default === "" || out.default === null) delete out.default;
+  if (out.default !== undefined && !names.has(out.default)) {
+    throw new Error(`'default' names a panel that does not exist: ${out.default}`);
+  }
+  if (out.from === undefined) out.from = PI_DEFAULTS.from;
+  if (!PI_FROM.includes(out.from)) throw new Error(`'from' must be one of ${PI_FROM.join(", ")}`);
+  const slide = out.slide === undefined || out.slide === null || out.slide === "" ? PI_DEFAULTS.slide : Number(out.slide);
+  if (!Number.isFinite(slide) || slide < 0) throw new Error("'slide' must be a number of milliseconds");
+  out.slide = slide;
+  out.close_button = out.close_button === undefined ? PI_DEFAULTS.close_button : !!out.close_button;
+  return out;
+}
+
+/* ---------- the card ---------- */
+
+class PopInCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = null;
+    this._hass = null;
+    this._recs = new Map();
+    this._shown = null;
+    this._manual = null;
+    this._manualTimer = null;
+    this._dismissed = new Set();
+    this._held = new Map();
+    this._active = new Map();
+    this._timers = new Set();
+    this._z = 1;
+    this._onEvent = (ev) => this._command(ev.detail || {});
+    this._onCustom = (ev) => {
+      const d = ev.detail;
+      if (d && piIsObject(d.pop_in)) this._command(d.pop_in);
+    };
+  }
+
+  static getStubConfig() {
+    return { panels: [{ name: "example", card: { type: "markdown", content: "Hello" } }], default: "example" };
+  }
+
+  static getConfigElement() {
+    return document.createElement("pop-in-card-editor");
+  }
+
+  setConfig(config) {
+    this._config = piNormalize(config);
+    this._reset();
+    this._build();
+    this._updateTriggers();
+    this._evaluate();
+  }
+
+  getCardSize() {
+    return 6;
+  }
+
+  getGridOptions() {
+    return { columns: "full", rows: 6, min_rows: 2 };
+  }
+
+  connectedCallback() {
+    window.addEventListener("pop-in-card-command", this._onEvent);
+    window.addEventListener("ll-custom", this._onCustom);
+    if (this._config) {
+      this._updateTriggers();
+      this._evaluate();
+    }
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener("pop-in-card-command", this._onEvent);
+    window.removeEventListener("ll-custom", this._onCustom);
+    this._clearTimers();
+    for (const [name, rec] of [...this._recs]) {
+      if (!rec.leaving) continue;
+      rec.dead = true;
+      rec.wrap.remove();
+      this._recs.delete(name);
+    }
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    for (const rec of this._recs.values()) if (rec.card) rec.card.hass = hass;
+    if (!this._config) return;
+    this._updateTriggers();
+    this._evaluate();
+  }
+
+  /* ----- public helpers ----- */
+
+  show(name) {
+    this._command({ show: name });
+  }
+
+  hide(name) {
+    this._command({ hide: name === undefined ? true : name });
+  }
+
+  /* ----- structure ----- */
+
+  _build() {
+    const c = this._config;
+    this.shadowRoot.innerHTML = `
+      <style>
+        :host { display: block; height: 100%; position: relative; overflow: hidden; }
+        .stage { display: grid; grid-template: 1fr / 1fr; height: 100%; min-width: 0; }
+        .panel {
+          grid-area: 1 / 1;
+          min-width: 0;
+          min-height: 0;
+          overflow: auto;
+          transition: transform var(--pop-in-card-slide, 350ms) ease;
+        }
+        .panel > * { display: block; }
+        .from-right .panel.off { transform: translateX(100%); }
+        .from-left .panel.off { transform: translateX(-100%); }
+        .from-top .panel.off { transform: translateY(-100%); }
+        .from-bottom .panel.off { transform: translateY(100%); }
+        .close {
+          position: absolute;
+          top: var(--pop-in-card-close-offset, 8px);
+          right: var(--pop-in-card-close-offset, 8px);
+          z-index: 1000000;
+          width: var(--pop-in-card-close-size, 32px);
+          height: var(--pop-in-card-close-size, 32px);
+          padding: 0;
+          border: 1px solid var(--pop-in-card-close-border, rgba(255, 255, 255, 0.3));
+          border-radius: 50%;
+          background: var(--pop-in-card-close-background, rgba(20, 22, 26, 0.45));
+          -webkit-backdrop-filter: blur(10px);
+          backdrop-filter: blur(10px);
+          color: var(--pop-in-card-close-color, #fff);
+          cursor: pointer;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          -webkit-tap-highlight-color: transparent;
+        }
+        .close[hidden] { display: none; }
+        .error { padding: 16px; color: var(--error-color, #db4437); }
+      </style>
+      <div class="stage from-${c.from}"></div>
+      <button class="close" type="button" aria-label="Close" hidden><ha-icon icon="mdi:close"></ha-icon></button>`;
+    this.style.setProperty("--pop-in-card-slide", `${c.slide}ms`);
+    this._stage = this.shadowRoot.querySelector(".stage");
+    this._closeEl = this.shadowRoot.querySelector(".close");
+    this._closeEl.addEventListener("click", () => this._dismiss(this._shown));
+  }
+
+  _reset() {
+    this._clearTimers();
+    for (const rec of this._recs.values()) rec.dead = true;
+    this._recs.clear();
+    this._shown = null;
+    this._manual = null;
+    this._dismissed.clear();
+    this._held.clear();
+    this._active.clear();
+  }
+
+  _clearTimers() {
+    for (const t of this._timers) clearTimeout(t);
+    this._timers.clear();
+    this._manualTimer = null;
+    for (const rec of this._recs.values()) if (rec.timer) clearTimeout(rec.timer);
+  }
+
+  _later(ms, fn) {
+    const t = setTimeout(() => {
+      this._timers.delete(t);
+      fn();
+    }, ms);
+    this._timers.add(t);
+    return t;
+  }
+
+  _panel(name) {
+    return this._config.panels.find((p) => p.name === name);
+  }
+
+  /* ----- what should be showing ----- */
+
+  _matches(trigger) {
+    const st = this._hass && this._hass.states && this._hass.states[trigger.entity];
+    if (!st) return false;
+    if (trigger.state !== undefined) return trigger.state.includes(String(st.state));
+    if (st.state === "unavailable" || st.state === "unknown") return false;
+    return !trigger.not_state.includes(String(st.state));
+  }
+
+  _updateTriggers() {
+    if (!this._hass) return;
+    const now = Date.now();
+    for (const p of this._config.panels) {
+      if (!p.trigger) continue;
+      const m = this._matches(p.trigger);
+      const was = this._active.get(p.name) || false;
+      if (m === was) continue;
+      this._active.set(p.name, m);
+      if (m) {
+        this._held.delete(p.name);
+      } else {
+        const wasDismissed = this._dismissed.delete(p.name);
+        if (!wasDismissed && p.hold > 0) {
+          this._held.set(p.name, now + p.hold * 1000);
+          this._later(p.hold * 1000 + 20, () => this._evaluate());
+        }
+      }
+    }
+  }
+
+  _desired() {
+    const now = Date.now();
+    let best = null;
+    const consider = (name, manual) => {
+      const pr = this._panel(name).priority;
+      if (!best || pr > best.priority || (pr === best.priority && manual && !best.manual)) {
+        best = { name, priority: pr, manual };
+      }
+    };
+    if (this._manual) consider(this._manual, true);
+    for (const p of this._config.panels) {
+      if (!p.trigger || this._dismissed.has(p.name)) continue;
+      if (this._active.get(p.name) || (this._held.get(p.name) || 0) > now) consider(p.name, false);
+    }
+    return best ? best.name : this._config.default || null;
+  }
+
+  _evaluate() {
+    if (!this._config || !this._stage) return;
+    const next = this._desired();
+    if (next === this._shown && (next === null || this._recs.has(next))) return;
+    this._transition(next);
+  }
+
+  /* ----- commands ----- */
+
+  _command(c) {
+    if (!this._config || !piIsObject(c)) return;
+    if (c.id !== undefined && c.id !== this._config.id) return;
+    if (typeof c.show === "string") this._setManual(c.show);
+    else if (typeof c.toggle === "string") {
+      if (this._shown === c.toggle) this._dismiss(c.toggle);
+      else this._setManual(c.toggle);
+    } else if (c.hide === true) {
+      this._dismiss(this._shown);
+    } else if (typeof c.hide === "string") {
+      if (this._shown === c.hide) this._dismiss(c.hide);
+      else if (this._manual === c.hide) this._dismiss(c.hide);
+    }
+  }
+
+  _setManual(name) {
+    const p = this._panel(name);
+    if (!p) {
+      console.warn(`pop-in-card: no panel named '${name}'`);
+      return;
+    }
+    this._manual = name;
+    this._dismissed.delete(name);
+    this._held.delete(name);
+    if (this._manualTimer) clearTimeout(this._manualTimer);
+    this._manualTimer = null;
+    if (p.timeout > 0) {
+      this._manualTimer = this._later(p.timeout * 1000, () => {
+        if (this._manual === name) {
+          this._manual = null;
+          this._evaluate();
+        }
+      });
+    }
+    this._evaluate();
+  }
+
+  _dismiss(name) {
+    if (!name || name === this._config.default) return;
+    if (this._manual === name) {
+      this._manual = null;
+      if (this._manualTimer) clearTimeout(this._manualTimer);
+      this._manualTimer = null;
+    }
+    if (this._active.get(name)) this._dismissed.add(name);
+    this._held.delete(name);
+    this._evaluate();
+  }
+
+  /* ----- showing and hiding ----- */
+
+  _transition(next) {
+    const prev = this._shown;
+    const def = this._config.default || null;
+    this._shown = next;
+    if (next) this._mount(next, next !== def && prev !== next);
+    if (prev && prev !== next && prev !== def) this._unmount(prev, next !== null && next !== def);
+    this._syncClose();
+  }
+
+  _mount(name, animate) {
+    const def = this._config.default || null;
+    let rec = this._recs.get(name);
+    if (rec) {
+      if (rec.timer) clearTimeout(rec.timer);
+      rec.timer = null;
+      rec.leaving = false;
+      if (name !== def) rec.wrap.style.zIndex = String(++this._z);
+      rec.wrap.classList.remove("off");
+      return;
+    }
+    const panel = this._panel(name);
+    const wrap = document.createElement("div");
+    wrap.className = "panel";
+    wrap.dataset.panel = name;
+    wrap.style.zIndex = name === def ? "0" : String(++this._z);
+    rec = { name, wrap, card: null, timer: null, leaving: false, dead: false };
+    this._recs.set(name, rec);
+    if (animate) wrap.classList.add("off");
+    this._stage.appendChild(wrap);
+    if (animate) {
+      void wrap.offsetWidth;
+      wrap.classList.remove("off");
+    }
+    this._makeCard(panel.card).then((card) => {
+      if (rec.dead || !card) return;
+      rec.card = card;
+      if (this._hass) card.hass = this._hass;
+      wrap.appendChild(card);
+    });
+  }
+
+  _unmount(name, covered) {
+    const rec = this._recs.get(name);
+    if (!rec || rec.leaving) return;
+    rec.leaving = true;
+    if (!covered) rec.wrap.classList.add("off");
+    rec.timer = setTimeout(() => {
+      if (!rec.leaving) return;
+      rec.dead = true;
+      rec.wrap.remove();
+      if (this._recs.get(name) === rec) this._recs.delete(name);
+    }, this._config.slide + 40);
+  }
+
+  async _makeCard(config) {
+    try {
+      const helpers = await window.loadCardHelpers();
+      return helpers.createCardElement(config);
+    } catch (err) {
+      console.error("pop-in-card: could not create a panel card", err);
+      const el = document.createElement("div");
+      el.className = "error";
+      el.textContent = "Could not create the card";
+      return el;
+    }
+  }
+
+  _syncClose() {
+    const def = this._config.default || null;
+    this._closeEl.hidden = !(this._config.close_button && this._shown && this._shown !== def);
+  }
+}
+
+if (!customElements.get("pop-in-card")) customElements.define("pop-in-card", PopInCard);
+
+/* ---------- visual editor ---------- */
+
+const PI_LABELS = {
+  id: "Id",
+  default: "Default panel",
+  slide: "Slide time (ms)",
+  from: "Slides in from",
+  close_button: "Show a close button",
+};
+
+const PI_HELPERS = {
+  id: "Optional. A command that names this id only reaches this card.",
+  default: "The panel shown when nothing else is. Leave empty to show nothing.",
+  slide: "How long the slide takes.",
+  from: "The side a panel slides in from.",
+  close_button: "A round button that closes the panel on top.",
+};
+
+class PopInCardEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._config = {};
+    this._hass = null;
+    this._built = false;
+    this._last = {};
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (this._form) this._form.hass = hass;
+    if (this._yaml) this._yaml.hass = hass;
+  }
+
+  setConfig(config) {
+    this._config = { ...(config || {}) };
+    if (!this._built) this._build();
+    this._refresh();
+  }
+
+  _schema() {
+    const names = Array.isArray(this._config.panels)
+      ? this._config.panels.filter((p) => p && typeof p.name === "string").map((p) => p.name)
+      : [];
+    return [
+      { name: "id", selector: { text: {} } },
+      {
+        name: "default",
+        selector: { select: { mode: "dropdown", options: names.map((n) => ({ value: n, label: n })) } },
+      },
+      { name: "slide", selector: { number: { min: 0, max: 3000, step: 50, mode: "box" } } },
+      {
+        name: "from",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: [
+              { value: "right", label: "Right" },
+              { value: "left", label: "Left" },
+              { value: "top", label: "Top" },
+              { value: "bottom", label: "Bottom" },
+            ],
+          },
+        },
+      },
+      { name: "close_button", selector: { boolean: {} } },
+    ];
+  }
+
+  _build() {
+    this._built = true;
+    this.shadowRoot.innerHTML = `
+      <style>
+        .section { margin-top: 16px; }
+        .title { font-weight: 500; margin-bottom: 4px; }
+        .help { color: var(--secondary-text-color); font-size: 12px; margin-bottom: 8px; }
+        textarea { width: 100%; min-height: 160px; box-sizing: border-box; font-family: monospace; }
+        .error { color: var(--error-color, #db4437); font-size: 12px; }
+      </style>
+      <ha-form></ha-form>
+      <div class="section">
+        <div class="title">Panels</div>
+        <div class="help">YAML list. Each panel: <code>name</code>, <code>card</code> (any card), optional <code>trigger</code> (<code>entity</code>, <code>state</code>), <code>priority</code>, <code>hold</code> (seconds), <code>timeout</code> (seconds). See the README.</div>
+        <div id="panels"></div>
+        <div class="error" id="panels-error"></div>
+      </div>`;
+    this._form = this.shadowRoot.querySelector("ha-form");
+    this._form.computeLabel = (s) => PI_LABELS[s.name] || s.name;
+    this._form.computeHelper = (s) => {
+      const h = PI_HELPERS[s.name];
+      const d = PI_DEFAULTS[s.name];
+      if (h && d !== undefined) return `${h} (Default: ${d})`;
+      return h;
+    };
+    this._form.addEventListener("value-changed", (ev) => this._formChanged(ev));
+    if (this._hass) this._form.hass = this._hass;
+    const holder = this.shadowRoot.querySelector("#panels");
+    if (customElements.get("ha-yaml-editor")) {
+      const y = document.createElement("ha-yaml-editor");
+      y.addEventListener("value-changed", (ev) => this._yamlChanged(ev));
+      if (this._hass) y.hass = this._hass;
+      holder.appendChild(y);
+      this._yaml = y;
+    } else {
+      const area = document.createElement("textarea");
+      area.addEventListener("change", () => {
+        try {
+          const text = area.value.trim();
+          this._yamlChanged({ stopPropagation() {}, detail: { value: text ? JSON.parse(text) : null } });
+        } catch (err) {
+          this.shadowRoot.querySelector("#panels-error").textContent = "Must be valid JSON here.";
+        }
+      });
+      holder.appendChild(area);
+      this._yaml = area;
+    }
+  }
+
+  _refresh() {
+    const data = {};
+    for (const key of Object.keys(PI_DEFAULTS)) {
+      const v = this._config[key];
+      data[key] = v === undefined || v === null ? PI_DEFAULTS[key] : v;
+    }
+    for (const key of ["id", "default"]) if (this._config[key] !== undefined) data[key] = this._config[key];
+    this._form.data = data;
+    this._form.schema = this._schema();
+    const panels = this._config.panels;
+    const json = JSON.stringify(panels === undefined ? null : panels);
+    if (json !== this._last.panels) {
+      this._last.panels = json;
+      if (this._yaml.tagName === "TEXTAREA") this._yaml.value = panels === undefined ? "" : JSON.stringify(panels, null, 2);
+      else this._yaml.defaultValue = panels;
+    }
+  }
+
+  _formChanged(ev) {
+    ev.stopPropagation();
+    const value = ev.detail && ev.detail.value;
+    if (!value) return;
+    const keys = [...Object.keys(PI_DEFAULTS), "id", "default"];
+    const out = { ...this._config };
+    for (const key of keys) delete out[key];
+    for (const key of keys) {
+      const v = value[key];
+      if (v === undefined || v === null || v === "") continue;
+      if (PI_DEFAULTS[key] !== undefined && String(v) === String(PI_DEFAULTS[key])) continue;
+      out[key] = v;
+    }
+    this._fire(out);
+  }
+
+  _yamlChanged(ev) {
+    ev.stopPropagation();
+    const detail = ev.detail || {};
+    if (detail.isValid === false) return;
+    const value = detail.value;
+    const error = this.shadowRoot.querySelector("#panels-error");
+    const out = { ...this._config };
+    if (value === null || value === undefined || (Array.isArray(value) && value.length === 0)) {
+      delete out.panels;
+    } else if (!Array.isArray(value)) {
+      error.textContent = "Must be a list of panels.";
+      return;
+    } else {
+      out.panels = value;
+    }
+    error.textContent = "";
+    this._last.panels = JSON.stringify(out.panels === undefined ? null : out.panels);
+    this._fire(out);
+  }
+
+  _fire(out) {
+    this._config = out;
+    this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: out }, bubbles: true, composed: true }));
+    this._refresh();
+  }
+}
+
+if (!customElements.get("pop-in-card-editor")) customElements.define("pop-in-card-editor", PopInCardEditor);
+
+window.customCards = window.customCards || [];
+if (!window.customCards.some((c) => c.type === "pop-in-card")) {
+  window.customCards.push({
+    type: "pop-in-card",
+    name: "Pop-in Card",
+    description: "A section of named panels that slide in on a command from a tile or on a trigger entity.",
+    documentationURL: "https://github.com/wmandra/lovelace-pop-in-card",
+  });
+}
+
+console.info(
+  `%c POP-IN-CARD %c v${PI_VERSION} `,
+  "color: white; background: #f59e0b; font-weight: 700;",
+  "color: #f59e0b; background: white; font-weight: 700;"
+);

@@ -1,0 +1,126 @@
+# Pop-in Card
+
+[![CI](https://github.com/wmandra/lovelace-pop-in-card/actions/workflows/ci.yml/badge.svg)](https://github.com/wmandra/lovelace-pop-in-card/actions/workflows/ci.yml)
+
+A section that holds named panels and slides one in when you ask for it. A panel is any card: a thermostat, a camera, a TV remote. It can pop in when you tap or hold a tile, or on its own when a trigger entity (a doorbell sensor, say) turns on.
+
+- **Panels:** each has a name and a card. One panel can be the default, shown when nothing else is.
+- **Slide:** a panel slides in over the default one and slides out again. A panel that has slid out is removed from the page, so a camera stream really stops.
+- **Commands:** a tile asks for a panel by name with a browser event. It only affects the device you tapped on, so the wall tablet and a phone never change each other, and no helper entity is needed.
+- **Triggers:** a panel can show itself when an entity has a state. Panels have priorities, so a doorbell outranks a person.
+
+## Install
+
+Copy `lovelace-pop-in-card.js` to `config/www/` and add it as a JavaScript module resource (`/local/lovelace-pop-in-card.js`), or add this repository to HACS as a custom repository in the dashboard category.
+
+## Example
+
+```yaml
+type: custom:pop-in-card
+default: climate
+grid_options:
+  columns: full
+  rows: 7
+panels:
+  - name: climate
+    card:
+      type: thermostat
+      entity: climate.main
+  - name: camera
+    priority: 10
+    hold: 30
+    trigger:
+      entity: binary_sensor.front_door_active
+    card:
+      type: picture-entity
+      entity: camera.front_door
+  - name: remote
+    priority: 2
+    timeout: 120
+    card:
+      type: media-control
+      entity: media_player.living_room
+```
+
+Put the card in its own section. Give it height with the layout options (`grid_options: rows`).
+
+## Options
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `panels` | required | The list of panels (below). |
+| `default` | none | The name of the panel shown when nothing else is. With none, the card is empty until a panel pops in. |
+| `id` | none | A name for this card. A command that carries an `id` only reaches the card with that id; a command without one reaches every pop-in card on the page. |
+| `from` | `right` | The side panels slide in from: `right`, `left`, `top` or `bottom`. |
+| `slide` | `350` | Slide time in milliseconds. |
+| `close_button` | `true` | Show a round close button on a panel that is not the default. |
+
+### Panels
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `name` | required | The name a command or the `default` option uses. Must be unique. |
+| `card` | required | Any card config. |
+| `trigger` | none | Shows the panel while an entity matches (below). |
+| `priority` | `0` | The higher number wins when several panels want to be shown. |
+| `hold` | `0` | Seconds the panel stays after its trigger clears. |
+| `timeout` | `0` | Seconds before a panel shown by a command closes by itself. `0` keeps it until it is closed. |
+
+### Triggers
+
+```yaml
+trigger:
+  entity: binary_sensor.front_door_active
+  state: "on"          # default; a list also works
+```
+
+- `state` is a state or a list of states. With neither `state` nor `not_state` it means `on`.
+- `not_state` matches any state that is not in the list (and is not `unavailable` or `unknown`).
+- A panel shown by its trigger closes when the trigger clears, after its `hold`.
+- Closing it with the close button keeps it closed until the trigger clears and fires again.
+
+## Commands
+
+From a tile, use a `fire-dom-event` action (for example as a hold action). Home Assistant sends it to the page, and the card listens:
+
+```yaml
+hold_action:
+  action: fire-dom-event
+  pop_in:
+    show: camera
+```
+
+`pop_in` takes one of:
+
+| Key | What it does |
+| --- | --- |
+| `show: <name>` | Slides the panel in and keeps it until it is closed (or its `timeout`). |
+| `hide: <name>` | Closes that panel. `hide: true` closes whichever panel is on top. |
+| `toggle: <name>` | Shows the panel, or closes it if it is already showing. |
+| `id: <id>` | Optional. Only the card with this id reacts. |
+
+The same command can come from your own script as a browser event:
+
+```js
+window.dispatchEvent(new CustomEvent("pop-in-card-command", { detail: { show: "camera" } }));
+```
+
+A card element also has `show(name)` and `hide(name)` methods. The default panel cannot be closed.
+
+## Which panel is shown
+
+1. A panel shown by a command, and any panel whose trigger is on (or still held), compete by `priority`. The highest wins. A command's panel wins a tie.
+2. Give a panel the `priority` it deserves: a doorbell high, a remote that you tap yourself lower, so the doorbell takes over from it.
+3. When none of them is left, the default panel is shown.
+
+## Styling
+
+CSS variables (card-mod or a theme): `--pop-in-card-slide` (set from `slide`), `--pop-in-card-close-size`, `--pop-in-card-close-offset`, `--pop-in-card-close-color`, `--pop-in-card-close-background`, `--pop-in-card-close-border`.
+
+## Not built yet
+
+Swipe to close, swiping in from the edge, and squeezing neighbouring cards while a panel slides in.
+
+## Notes
+
+Tested in Chromium with stubbed Home Assistant elements. Not yet tried in a real dashboard, in Safari, or on a touch screen.
