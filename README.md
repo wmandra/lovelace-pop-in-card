@@ -54,6 +54,7 @@ Put the card in its own section. Give it height with the layout options (`grid_o
 | `from` | `right` | The side panels slide in from: `right`, `left`, `top` or `bottom`. |
 | `slide` | `350` | Slide time in milliseconds. |
 | `close_button` | `true` | Show a round close button on a panel that is not the default. |
+| `fill` | `true` | Stretch each panel's card to the full height of the section, so every panel is the same size. A card that draws its own frame (`ha-card`) also needs `height: 100%` in its card-mod, for example `ha-card { height: 100%; }`. |
 
 ### Panels
 

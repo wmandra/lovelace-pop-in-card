@@ -251,13 +251,21 @@ def run():
         wait()
         check("back to the default: the panel is removed", names() == ["climate"], names())
 
+        # 11c. Same height for every panel.
+        make({"panels": PANELS, "default": "climate"})
+        h = js(f"(() => {{ const p = {sr}.querySelector('.panel'); return [p.getBoundingClientRect().height, p.firstElementChild.getBoundingClientRect().height]; }})()")
+        check("fill makes the card as tall as the panel", h[0] > 100 and abs(h[0] - h[1]) < 1, h)
+        make({"panels": PANELS, "default": "climate", "fill": False})
+        h = js(f"(() => {{ const p = {sr}.querySelector('.panel'); return [p.getBoundingClientRect().height, p.firstElementChild.getBoundingClientRect().height]; }})()")
+        check("fill false leaves the card at its own height", h[1] < h[0] - 50, h)
+
         # 12. Editor.
         make({"panels": PANELS, "default": "climate"})
         js("""() => { window.ed = document.createElement('pop-in-card-editor'); window.fired = []; window.ed.addEventListener('config-changed', e => window.fired.push(e.detail.config)); window.ed.setConfig({ panels: [{ name: 'a', card: { type: 'x' } }] }); document.body.appendChild(window.ed); }""")
         d = js("window.ed._form.data")
         check("editor shows defaults", d["slide"] == 350 and d["from"] == "right" and d["close_button"] is True, d)
         names_ = [s["name"] for s in js("window.ed._form.schema")]
-        check("editor offers the options", names_ == ["id", "default", "slide", "from", "close_button"], names_)
+        check("editor offers the options", names_ == ["id", "default", "slide", "from", "close_button", "fill"], names_)
         js("window.ed._form.dispatchEvent(new CustomEvent('value-changed', { detail: { value: { ...window.ed._form.data, from: 'left', slide: 350 } } }))")
         out = js("window.fired[window.fired.length - 1]")
         check("editor saves a changed option and drops defaults", out.get("from") == "left" and "slide" not in out and out["panels"][0]["name"] == "a", out)

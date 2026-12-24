@@ -16,6 +16,7 @@ const PI_DEFAULTS = {
   slide: 350,
   from: "right",
   close_button: true,
+  fill: true,
 };
 
 const PI_FROM = ["right", "left", "top", "bottom"];
@@ -71,6 +72,7 @@ function piNormalize(config) {
   if (!Number.isFinite(slide) || slide < 0) throw new Error("'slide' must be a number of milliseconds");
   out.slide = slide;
   out.close_button = out.close_button === undefined ? PI_DEFAULTS.close_button : !!out.close_button;
+  out.fill = out.fill === undefined ? PI_DEFAULTS.fill : !!out.fill;
   return out;
 }
 
@@ -178,6 +180,7 @@ class PopInCard extends HTMLElement {
           transition: transform var(--pop-in-card-slide, 350ms) ease;
         }
         .panel > * { display: block; }
+        .fill .panel > * { height: 100%; box-sizing: border-box; }
         .from-right .panel.off { transform: translateX(100%); }
         .from-left .panel.off { transform: translateX(-100%); }
         .from-top .panel.off { transform: translateY(-100%); }
@@ -205,7 +208,7 @@ class PopInCard extends HTMLElement {
         .close[hidden] { display: none; }
         .error { padding: 16px; color: var(--error-color, #db4437); }
       </style>
-      <div class="stage from-${c.from}"></div>
+      <div class="stage from-${c.from}${c.fill ? " fill" : ""}"></div>
       <button class="close" type="button" aria-label="Close" hidden><ha-icon icon="mdi:close"></ha-icon></button>`;
     this.style.setProperty("--pop-in-card-slide", `${c.slide}ms`);
     this._stage = this.shadowRoot.querySelector(".stage");
@@ -471,6 +474,7 @@ const PI_LABELS = {
   slide: "Slide time (ms)",
   from: "Slides in from",
   close_button: "Show a close button",
+  fill: "Fill the panel height",
 };
 
 const PI_HELPERS = {
@@ -479,6 +483,7 @@ const PI_HELPERS = {
   slide: "How long the slide takes.",
   from: "The side a panel slides in from.",
   close_button: "A round button that closes the panel on top.",
+  fill: "Stretch each panel card to the height of the section, so every panel is the same size. The card needs to fill its own height too; see the README.",
 };
 
 class PopInCardEditor extends HTMLElement {
@@ -529,6 +534,7 @@ class PopInCardEditor extends HTMLElement {
         },
       },
       { name: "close_button", selector: { boolean: {} } },
+      { name: "fill", selector: { boolean: {} } },
     ];
   }
 
