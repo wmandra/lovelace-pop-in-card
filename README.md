@@ -107,6 +107,10 @@ window.dispatchEvent(new CustomEvent("pop-in-card-command", { detail: { show: "c
 
 A card element also has `show(name)` and `hide(name)` methods. The default panel cannot be closed.
 
+## Direction
+
+The order of `panels` sets the direction. Showing a panel further down the list slides it in over the current one. Showing one further up the list slides the current panel back out, and the earlier panel is already waiting underneath. Order the panels like the buttons that open them and it reads like paging. The default panel is the base: other panels slide in over it, and slide out to reveal it. It stays mounted, but is hidden once a panel has landed on top, so it cannot show through a see-through panel.
+
 ## Which panel is shown
 
 1. A panel shown by a command, and any panel whose trigger is on (or still held), compete by `priority`. The highest wins. A command's panel wins a tie.

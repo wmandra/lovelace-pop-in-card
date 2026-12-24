@@ -86,6 +86,7 @@ class PopInCard extends HTMLElement {
     this._shown = null;
     this._manual = null;
     this._manualTimer = null;
+    this._baseTimer = null;
     this._dismissed = new Set();
     this._held = new Map();
     this._active = new Map();
@@ -351,13 +352,49 @@ class PopInCard extends HTMLElement {
 
   /* ----- showing and hiding ----- */
 
+  _index(name) {
+    return this._config.panels.findIndex((p) => p.name === name);
+  }
+
   _transition(next) {
     const prev = this._shown;
     const def = this._config.default || null;
     this._shown = next;
-    if (next) this._mount(next, next !== def && prev !== next);
-    if (prev && prev !== next && prev !== def) this._unmount(prev, next !== null && next !== def);
+    // Going to a panel further down the list slides it in over the current one.
+    // Going back up the list slides the current one out again, with the
+    // earlier panel already waiting underneath. The default panel is the base.
+    const back = !!(prev && next && prev !== def && next !== def && this._index(next) < this._index(prev));
+    if (next) {
+      if (back) {
+        this._mount(next, false);
+        const prevRec = this._recs.get(prev);
+        if (prevRec) prevRec.wrap.style.zIndex = String(++this._z);
+      } else {
+        this._mount(next, next !== def && prev !== next);
+      }
+    }
+    if (prev && prev !== next && prev !== def) {
+      this._unmount(prev, next !== null && next !== def && !back);
+    }
+    this._syncBase();
     this._syncClose();
+  }
+
+  _syncBase() {
+    const def = this._config.default || null;
+    const rec = def && this._recs.get(def);
+    if (!rec) return;
+    if (this._baseTimer) clearTimeout(this._baseTimer);
+    this._baseTimer = null;
+    if (this._shown === def || this._shown === null) {
+      rec.wrap.style.visibility = "";
+      return;
+    }
+    // The default panel stays mounted underneath, but is hidden once the
+    // panel on top has landed so it cannot show through.
+    this._baseTimer = this._later(this._config.slide + 30, () => {
+      if (this._shown && this._shown !== def) rec.wrap.style.visibility = "hidden";
+    });
   }
 
   _mount(name, animate) {
