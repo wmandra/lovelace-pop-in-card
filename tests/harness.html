@@ -14,7 +14,7 @@
   customElements.define("stub-card", class extends HTMLElement {
     setConfig(c) { this.config = c; this.textContent = "stub:" + (c.label || c.type); }
     set hass(h) { this._h = h; window.stubHass = (window.stubHass || 0) + 1; }
-    connectedCallback() { window.cardEvents.push("up:" + (this.config.label || this.config.type)); }
+    connectedCallback() { window.offAtMount = this.parentElement && this.parentElement.classList.contains("off"); window.cardEvents.push("up:" + (this.config.label || this.config.type)); }
     disconnectedCallback() { window.cardEvents.push("down:" + (this.config.label || this.config.type)); }
   });
   window.loadCardHelpers = async () => ({
@@ -41,11 +41,11 @@
   window.setState = async (id, state) => {
     window.states[id] = { state, attributes: {} };
     document.querySelector("pop-in-card").hass = makeHass();
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => setTimeout(r, 90));
   };
   window.cmd = async (detail) => {
     window.dispatchEvent(new CustomEvent("pop-in-card-command", { detail }));
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => setTimeout(r, 90));
   };
   window.wait = (ms) => new Promise((r) => setTimeout(r, ms));
 </script>

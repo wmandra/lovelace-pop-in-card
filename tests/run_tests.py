@@ -51,7 +51,7 @@ def run():
             return page.evaluate(expr, arg)
 
         def make(config):
-            js("(c) => window.makeCard(c)", {"type": "custom:pop-in-card", "slide": 40, **config})
+            js("(c) => window.makeCard(c)", {"type": "custom:pop-in-card", "slide": 120, **config})
 
         sr = "document.querySelector('pop-in-card').shadowRoot"
 
@@ -61,7 +61,7 @@ def run():
         def close_hidden():
             return js(f"{sr}.querySelector('.close').hidden")
 
-        def wait(ms=160):
+        def wait(ms=260):
             js("(ms) => window.wait(ms)", ms)
 
         def cmd(detail):
@@ -258,6 +258,13 @@ def run():
         make({"panels": PANELS, "default": "climate", "fill": False})
         h = js(f"(() => {{ const p = {sr}.querySelector('.panel'); return [p.getBoundingClientRect().height, p.firstElementChild.getBoundingClientRect().height]; }})()")
         check("fill false leaves the card at its own height", h[1] < h[0] - 50, h)
+
+        # 11d. The slide starts after the card is in and has drawn.
+        make({"panels": PANELS, "default": "climate"})
+        cmd({"show": "camera"})
+        check("the card is added while the panel waits off to the side", js("window.offAtMount") is True, js("window.offAtMount"))
+        wait(160)
+        check("then the panel slides in", names() == ["climate", "camera"], names())
 
         # 12. Editor.
         make({"panels": PANELS, "default": "climate"})

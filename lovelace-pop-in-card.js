@@ -420,15 +420,29 @@ class PopInCard extends HTMLElement {
     this._recs.set(name, rec);
     if (animate) wrap.classList.add("off");
     this._stage.appendChild(wrap);
-    if (animate) {
+    // A heavy card (a long list, say) can block the page while it first
+    // renders, and a slide that runs during that is skipped. So the panel
+    // waits off to the side until its card exists and has drawn once, then
+    // slides in.
+    const land = () => {
+      if (!animate || rec.dead || rec.leaving) return;
+      rec.landed = true;
       void wrap.offsetWidth;
       wrap.classList.remove("off");
-    }
+    };
+    const frames = (fn) => requestAnimationFrame(() => requestAnimationFrame(fn));
+    const fallback = animate ? setTimeout(land, 1500) : null;
     this._makeCard(panel.card).then((card) => {
-      if (rec.dead || !card) return;
-      rec.card = card;
-      if (this._hass) card.hass = this._hass;
-      wrap.appendChild(card);
+      if (rec.dead) return;
+      if (card) {
+        rec.card = card;
+        if (this._hass) card.hass = this._hass;
+        wrap.appendChild(card);
+      }
+      if (animate) frames(() => {
+        if (fallback) clearTimeout(fallback);
+        land();
+      });
     });
   }
 
