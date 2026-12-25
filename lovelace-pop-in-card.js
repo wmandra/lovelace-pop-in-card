@@ -485,20 +485,50 @@ if (!customElements.get("pop-in-card")) customElements.define("pop-in-card", Pop
 const PI_LABELS = {
   id: "Id",
   default: "Default panel",
+  close_button: "Show close",
+  fill: "Fill height",
+  from: "Slide in from",
   slide: "Slide time (ms)",
-  from: "Slides in from",
-  close_button: "Show a close button",
-  fill: "Fill the panel height",
 };
 
 const PI_HELPERS = {
   id: "Optional. A command that names this id only reaches this card.",
-  default: "The panel shown when nothing else is. Leave empty to show nothing.",
-  slide: "How long the slide takes.",
-  from: "The side a panel slides in from.",
+  default: "The panel shown when nothing else is. Leave it on None to show nothing.",
   close_button: "A round button that closes the panel on top.",
   fill: "Stretch each panel card to the height of the section, so every panel is the same size. The card needs to fill its own height too; see the README.",
+  from: "The side a panel slides in from.",
+  slide: "How long the slide takes.",
 };
+
+const PI_PANEL_LABELS = {
+  name: "Name",
+  trigger_entity: "Trigger entity",
+  trigger_state: "Show while the state is",
+  trigger_not_state: "Show while the state is not",
+  priority: "Priority",
+  hold: "Hold (seconds)",
+  timeout: "Close after (seconds)",
+};
+
+const PI_PANEL_HELPERS = {
+  name: "What a command or the default panel calls this panel. Must be unique.",
+  trigger_entity: "Optional. The panel shows itself while this entity matches.",
+  trigger_state: "One state or several, separated by commas. Empty means on.",
+  trigger_not_state: "One state or several, separated by commas. Use this instead of a state to match everything else.",
+  priority: "The highest priority wins when several panels want to show. A command wins a tie.",
+  hold: "Seconds the panel stays after its trigger clears.",
+  timeout: "Close a panel that a command opened after this many seconds. 0 keeps it open.",
+};
+
+const PI_NONE = "__none__";
+
+function piSplitList(text) {
+  const items = String(text === undefined || text === null ? "" : text)
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s !== "");
+  return items.length === 0 ? undefined : items.length === 1 ? items[0] : items;
+}
 
 class PopInCardEditor extends HTMLElement {
   constructor() {
@@ -506,13 +536,29 @@ class PopInCardEditor extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this._config = {};
     this._hass = null;
+    this._lovelace = null;
     this._built = false;
     this._last = {};
+    this._selected = 0;
+    this._generation = 0;
+    this._guiMode = true;
+    this._guiAvailable = true;
+    this._cardKey = null;
+    this._mode = null;
+  }
+
+  set lovelace(lovelace) {
+    this._lovelace = lovelace;
+    if (this._cardEditor) this._cardEditor.lovelace = lovelace;
+    if (this._picker) this._picker.lovelace = lovelace;
   }
 
   set hass(hass) {
     this._hass = hass;
     if (this._form) this._form.hass = hass;
+    if (this._panelForm) this._panelForm.hass = hass;
+    if (this._cardEditor) this._cardEditor.hass = hass;
+    if (this._picker) this._picker.hass = hass;
     if (this._yaml) this._yaml.hass = hass;
   }
 
@@ -522,33 +568,79 @@ class PopInCardEditor extends HTMLElement {
     this._refresh();
   }
 
+  _panels() {
+    return Array.isArray(this._config.panels) ? this._config.panels : [];
+  }
+
+  _names() {
+    return this._panels().filter((p) => p && typeof p.name === "string").map((p) => p.name);
+  }
+
+  /* Id and the default panel are always there; the rest sits in two groups. Nameless groups write their
+     fields straight into the top-level data. */
   _schema() {
-    const names = Array.isArray(this._config.panels)
-      ? this._config.panels.filter((p) => p && typeof p.name === "string").map((p) => p.name)
-      : [];
+    const names = this._names();
     return [
       { name: "id", selector: { text: {} } },
       {
         name: "default",
-        selector: { select: { mode: "dropdown", options: names.map((n) => ({ value: n, label: n })) } },
-      },
-      { name: "slide", selector: { number: { min: 0, max: 3000, step: 50, mode: "box" } } },
-      {
-        name: "from",
         selector: {
           select: {
             mode: "dropdown",
-            options: [
-              { value: "right", label: "Right" },
-              { value: "left", label: "Left" },
-              { value: "top", label: "Top" },
-              { value: "bottom", label: "Bottom" },
-            ],
+            options: [{ value: PI_NONE, label: "None" }, ...names.map((n) => ({ value: n, label: n }))],
           },
         },
       },
-      { name: "close_button", selector: { boolean: {} } },
-      { name: "fill", selector: { boolean: {} } },
+      {
+        type: "expandable",
+        title: "Appearance",
+        icon: "mdi:palette-outline",
+        schema: [
+          { name: "close_button", selector: { boolean: {} } },
+          { name: "fill", selector: { boolean: {} } },
+        ],
+      },
+      {
+        type: "expandable",
+        title: "Behavior",
+        icon: "mdi:animation-play-outline",
+        schema: [
+          {
+            name: "from",
+            selector: {
+              select: {
+                mode: "dropdown",
+                options: [
+                  { value: "right", label: "Right" },
+                  { value: "left", label: "Left" },
+                  { value: "top", label: "Top" },
+                  { value: "bottom", label: "Bottom" },
+                ],
+              },
+            },
+          },
+          { name: "slide", selector: { number: { min: 0, max: 3000, step: 50, mode: "box" } } },
+        ],
+      },
+    ];
+  }
+
+  _panelSchema() {
+    return [
+      { name: "name", selector: { text: {} } },
+      {
+        type: "expandable",
+        title: "Trigger and timing",
+        icon: "mdi:flash-outline",
+        schema: [
+          { name: "trigger_entity", selector: { entity: {} } },
+          { name: "trigger_state", selector: { text: {} } },
+          { name: "trigger_not_state", selector: { text: {} } },
+          { name: "priority", selector: { number: { mode: "box" } } },
+          { name: "hold", selector: { number: { min: 0, mode: "box" } } },
+          { name: "timeout", selector: { number: { min: 0, mode: "box" } } },
+        ],
+      },
     ];
   }
 
@@ -560,16 +652,29 @@ class PopInCardEditor extends HTMLElement {
         .title { font-weight: 500; margin-bottom: 4px; }
         .help { color: var(--secondary-text-color); font-size: 12px; margin-bottom: 8px; }
         textarea { width: 100%; min-height: 160px; box-sizing: border-box; font-family: monospace; }
+        .tabs { display: flex; align-items: center; border-bottom: 1px solid var(--divider-color); overflow-x: auto; }
+        .tab { appearance: none; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--secondary-text-color); font: inherit; font-weight: 500; padding: 12px 16px; cursor: pointer; flex: 0 0 auto; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .tab.active { color: var(--primary-color); border-bottom-color: var(--primary-color); }
+        .tab.add { margin-left: auto; padding: 8px 12px; }
+        .toolbar { display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 8px 0; color: var(--secondary-text-color); }
+        .toolbar .grow { flex: 1; }
+        .iconbtn { appearance: none; background: none; border: 0; border-radius: 50%; width: 40px; height: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: inherit; }
+        .iconbtn:hover { background: var(--secondary-background-color); }
+        .iconbtn[disabled] { opacity: 0.35; cursor: default; pointer-events: none; }
+        .cardeditor { margin-top: 4px; }
+        .panelform { display: block; margin-top: 16px; }
+        [hidden] { display: none !important; }
+        .typeform { margin-top: 8px; }
+        .typeform button { margin-top: 8px; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--primary-color); background: none; color: var(--primary-color); font: inherit; cursor: pointer; }
         .error { color: var(--error-color, #db4437); font-size: 12px; }
       </style>
-      <ha-form></ha-form>
+      <ha-form id="main"></ha-form>
       <div class="section">
         <div class="title">Panels</div>
-        <div class="help">YAML list. Each panel: <code>name</code>, <code>card</code> (any card), optional <code>trigger</code> (<code>entity</code>, <code>state</code>), <code>priority</code>, <code>hold</code> (seconds), <code>timeout</code> (seconds). See the README.</div>
         <div id="panels"></div>
         <div class="error" id="panels-error"></div>
       </div>`;
-    this._form = this.shadowRoot.querySelector("ha-form");
+    this._form = this.shadowRoot.querySelector("#main");
     this._form.computeLabel = (s) => PI_LABELS[s.name] || s.name;
     this._form.computeHelper = (s) => {
       const h = PI_HELPERS[s.name];
@@ -579,7 +684,22 @@ class PopInCardEditor extends HTMLElement {
     };
     this._form.addEventListener("value-changed", (ev) => this._formChanged(ev));
     if (this._hass) this._form.hass = this._hass;
-    const holder = this.shadowRoot.querySelector("#panels");
+    this._holder = this.shadowRoot.querySelector("#panels");
+    this._error = this.shadowRoot.querySelector("#panels-error");
+  }
+
+  /* One tab per panel, each with its own visual card editor, when Home Assistant's card editor is
+     available. Otherwise the panels are one YAML list. */
+  _useCardEditor() {
+    return !!customElements.get("hui-card-element-editor");
+  }
+
+  _buildFallback() {
+    const holder = this._holder;
+    holder.innerHTML = '<div class="help">YAML list. Each panel: <code>name</code>, <code>card</code> (any card), optional <code>trigger</code> (<code>entity</code>, <code>state</code>), <code>priority</code>, <code>hold</code> (seconds), <code>timeout</code> (seconds). See the README.</div>';
+    this._cardEditor = null;
+    this._picker = null;
+    this._panelForm = null;
     if (customElements.get("ha-yaml-editor")) {
       const y = document.createElement("ha-yaml-editor");
       y.addEventListener("value-changed", (ev) => this._yamlChanged(ev));
@@ -593,12 +713,324 @@ class PopInCardEditor extends HTMLElement {
           const text = area.value.trim();
           this._yamlChanged({ stopPropagation() {}, detail: { value: text ? JSON.parse(text) : null } });
         } catch (err) {
-          this.shadowRoot.querySelector("#panels-error").textContent = "Must be valid JSON here.";
+          this._error.textContent = "Must be valid JSON here.";
         }
       });
       holder.appendChild(area);
       this._yaml = area;
     }
+    this._last.panels = undefined;
+    this._mode = "fallback";
+  }
+
+  _buildPanels() {
+    this._holder.innerHTML = `
+      <div class="tabs"></div>
+      <div class="toolbar"></div>
+      <div class="cardeditor"></div>
+      <ha-form class="panelform"></ha-form>`;
+    this._tabsEl = this._holder.querySelector(".tabs");
+    this._toolbarEl = this._holder.querySelector(".toolbar");
+    this._editorHolder = this._holder.querySelector(".cardeditor");
+    this._panelForm = this._holder.querySelector(".panelform");
+    this._panelForm.computeLabel = (s) => PI_PANEL_LABELS[s.name] || s.name;
+    this._panelForm.computeHelper = (s) => PI_PANEL_HELPERS[s.name];
+    this._panelForm.schema = this._panelSchema();
+    this._panelForm.addEventListener("value-changed", (ev) => this._panelOptionsChanged(ev));
+    if (this._hass) this._panelForm.hass = this._hass;
+    this._yaml = null;
+    this._cardKey = null;
+    this._mode = "panels";
+  }
+
+  _split(panel) {
+    const { card, ...rest } = panel || {};
+    return { card: card || {}, rest };
+  }
+
+  _panelData(panel) {
+    const t = panel.trigger && typeof panel.trigger === "object" ? panel.trigger : null;
+    const list = (v) => (v === undefined ? "" : (Array.isArray(v) ? v : [v]).join(", "));
+    return {
+      name: panel.name || "",
+      trigger_entity: t ? t.entity || "" : "",
+      trigger_state: t ? (t.state === undefined && t.not_state === undefined ? "on" : list(t.state)) : "",
+      trigger_not_state: t ? list(t.not_state) : "",
+      priority: panel.priority === undefined ? 0 : panel.priority,
+      hold: panel.hold === undefined ? 0 : panel.hold,
+      timeout: panel.timeout === undefined ? 0 : panel.timeout,
+    };
+  }
+
+  _renderPanels() {
+    const panels = this._panels();
+    if (this._selected > panels.length) this._selected = panels.length;
+    if (this._selected < 0) this._selected = 0;
+    const sel = this._selected;
+    const adding = sel >= panels.length;
+
+    this._tabsEl.innerHTML = "";
+    panels.forEach((p, i) => {
+      const b = document.createElement("button");
+      b.className = `tab${i === sel ? " active" : ""}`;
+      b.textContent = (p && p.name) || String(i + 1);
+      b.title = b.textContent;
+      b.addEventListener("click", () => this._select(i));
+      this._tabsEl.appendChild(b);
+    });
+    const add = document.createElement("button");
+    add.className = `tab add${adding ? " active" : ""}`;
+    add.title = "Add panel";
+    add.innerHTML = '<ha-icon icon="mdi:plus"></ha-icon>';
+    add.addEventListener("click", () => this._select(panels.length));
+    this._tabsEl.appendChild(add);
+
+    this._toolbarEl.innerHTML = "";
+    this._panelForm.hidden = adding;
+    if (adding) {
+      this._renderCardEditor(null);
+      return;
+    }
+    const btn = (icon, title, action, disabled) => {
+      const b = document.createElement("button");
+      b.className = "iconbtn";
+      b.title = title;
+      b.disabled = !!disabled;
+      b.innerHTML = `<ha-icon icon="${icon}"></ha-icon>`;
+      b.addEventListener("click", action);
+      this._toolbarEl.appendChild(b);
+      return b;
+    };
+    const toggle = btn(this._guiMode ? "mdi:code-braces" : "mdi:list-box-outline", this._guiMode ? "Show code editor" : "Show visual editor", () => {
+      if (this._cardEditor && this._cardEditor.toggleMode) this._cardEditor.toggleMode();
+    }, !this._guiAvailable);
+    toggle.classList.add("toggle");
+    const grow = document.createElement("span");
+    grow.className = "grow";
+    this._toolbarEl.appendChild(grow);
+    btn("mdi:arrow-left", "Move before", () => this._move(-1), sel === 0).classList.add("prev");
+    btn("mdi:arrow-right", "Move after", () => this._move(1), sel === panels.length - 1).classList.add("next");
+    btn("mdi:content-copy", "Copy", () => this._copy()).classList.add("copy");
+    btn("mdi:content-cut", "Cut", () => this._cut()).classList.add("cut");
+    btn("mdi:delete", "Delete", () => this._delete()).classList.add("delete");
+
+    const { card } = this._split(panels[sel]);
+    this._panelForm.data = this._panelData(panels[sel]);
+    this._renderCardEditor(card);
+  }
+
+  _renderCardEditor(card) {
+    const key = `${this._selected}:${this._generation}`;
+    const json = card ? JSON.stringify(card) : "";
+    if (this._cardKey === key && this._cardJson === json) return;
+    if (this._cardKey === key && card && json === this._emittedJson) {
+      this._cardJson = json;
+      return;
+    }
+    this._cardKey = key;
+    this._cardJson = json;
+    this._editorHolder.innerHTML = "";
+    this._cardEditor = null;
+    this._picker = null;
+    if (!card) {
+      const holder = this._editorHolder;
+      const make = () => {
+        if (this._cardKey !== key) return;
+        holder.innerHTML = "";
+        const picker = document.createElement("hui-card-picker");
+        picker.hass = this._hass;
+        if (this._lovelace) picker.lovelace = this._lovelace;
+        picker.addEventListener("config-changed", (ev) => this._picked(ev));
+        this._picker = picker;
+        holder.appendChild(picker);
+      };
+      if (customElements.get("hui-card-picker")) make();
+      else {
+        holder.innerHTML = '<div class="help">Loading the card picker...</div>';
+        this._loadPicker().then((ok) => {
+          if (this._cardKey !== key) return;
+          if (ok) make();
+          else this._typeFallback(holder);
+        });
+      }
+      return;
+    }
+    this._guiMode = true;
+    this._guiAvailable = true;
+    const ed = document.createElement("hui-card-element-editor");
+    ed.hass = this._hass;
+    if (this._lovelace) ed.lovelace = this._lovelace;
+    ed.value = card;
+    ed.addEventListener("config-changed", (ev) => this._cardChanged(ev));
+    ed.addEventListener("GUImode-changed", (ev) => {
+      ev.stopPropagation();
+      const d = ev.detail || {};
+      this._guiMode = d.guiMode !== false;
+      this._guiAvailable = d.guiModeAvailable !== false;
+      this._syncToggle();
+    });
+    this._cardEditor = ed;
+    this._editorHolder.appendChild(ed);
+  }
+
+  /* Home Assistant only defines hui-card-picker once an editor that uses it has loaded (the stack card
+     editors do), so ask for one of those first. */
+  async _loadPicker() {
+    if (customElements.get("hui-card-picker")) return true;
+    try {
+      const helpers = await window.loadCardHelpers();
+      const stack = await helpers.createCardElement({ type: "vertical-stack", cards: [] });
+      if (stack && stack.constructor && stack.constructor.getConfigElement) await stack.constructor.getConfigElement();
+    } catch (err) {
+      /* fall through to the wait below */
+    }
+    if (customElements.get("hui-card-picker")) return true;
+    await Promise.race([customElements.whenDefined("hui-card-picker"), new Promise((r) => setTimeout(r, 3000))]);
+    return !!customElements.get("hui-card-picker");
+  }
+
+  /* No picker available: add a panel by its card type, then edit it like any other. */
+  _typeFallback(holder) {
+    holder.innerHTML = '<div class="help">The card picker did not load. Enter the card type, for example <code>thermostat</code> or <code>custom:entity-control-card</code>.</div><div class="typeform"><input type="text" class="typeinput" placeholder="Card type"><br><button type="button" class="typeadd">Add panel</button></div>';
+    const input = holder.querySelector(".typeinput");
+    holder.querySelector(".typeadd").addEventListener("click", () => {
+      const t = input.value.trim();
+      if (!t) return;
+      this._picked({ stopPropagation() {}, detail: { config: { type: t } } });
+    });
+  }
+
+  _syncToggle() {
+    const t = this._toolbarEl && this._toolbarEl.querySelector(".toggle");
+    if (!t) return;
+    t.disabled = !this._guiAvailable;
+    t.title = this._guiMode ? "Show code editor" : "Show visual editor";
+    t.innerHTML = `<ha-icon icon="${this._guiMode ? "mdi:code-braces" : "mdi:list-box-outline"}"></ha-icon>`;
+  }
+
+  _select(i) {
+    this._selected = i;
+    this._guiMode = true;
+    this._guiAvailable = true;
+    this._generation += 1;
+    this._cardKey = null;
+    this._error.textContent = "";
+    this._renderPanels();
+  }
+
+  _setPanels(panels, select) {
+    this._generation += 1;
+    if (select !== undefined) this._selected = select;
+    this._cardKey = null;
+    this._error.textContent = "";
+    const out = { ...this._config };
+    if (panels.length) out.panels = panels;
+    else delete out.panels;
+    if (out.default !== undefined && !panels.some((p) => p.name === out.default)) delete out.default;
+    this._last.panels = JSON.stringify(panels);
+    this._fire(out);
+  }
+
+  _cardChanged(ev) {
+    ev.stopPropagation();
+    const d = ev.detail || {};
+    if (!d.config) return;
+    if (d.guiModeAvailable !== undefined && d.guiModeAvailable !== this._guiAvailable) {
+      this._guiAvailable = d.guiModeAvailable;
+      this._syncToggle();
+    }
+    const panels = this._panels().slice();
+    panels[this._selected] = { ...panels[this._selected], card: d.config };
+    this._emittedJson = JSON.stringify(d.config);
+    this._last.panels = JSON.stringify(panels);
+    this._fire({ ...this._config, panels });
+  }
+
+  _panelOptionsChanged(ev) {
+    ev.stopPropagation();
+    const value = ev.detail && ev.detail.value;
+    if (!value) return;
+    const panels = this._panels().slice();
+    const current = panels[this._selected];
+    if (!current) return;
+    const name = typeof value.name === "string" ? value.name.trim() : "";
+    if (!name) {
+      this._error.textContent = "A panel needs a name.";
+      return;
+    }
+    if (panels.some((p, i) => i !== this._selected && p.name === name)) {
+      this._error.textContent = `The name '${name}' is used by another panel.`;
+      return;
+    }
+    this._error.textContent = "";
+    const { card, rest } = this._split(current);
+    const out = { name };
+    const num = (v) => (v === "" || v === undefined || v === null ? 0 : Number(v));
+    const priority = num(value.priority);
+    const hold = num(value.hold);
+    const timeout = num(value.timeout);
+    if (priority) out.priority = priority;
+    if (hold) out.hold = hold;
+    if (timeout) out.timeout = timeout;
+    const entity = typeof value.trigger_entity === "string" ? value.trigger_entity.trim() : "";
+    if (entity) {
+      const trigger = { entity };
+      const state = piSplitList(value.trigger_state);
+      const notState = piSplitList(value.trigger_not_state);
+      if (state !== undefined && !(state === "on" && notState === undefined)) trigger.state = state;
+      if (notState !== undefined) trigger.not_state = notState;
+      out.trigger = trigger;
+    }
+    for (const [k, v] of Object.entries(rest)) {
+      if (!["name", "priority", "hold", "timeout", "trigger"].includes(k)) out[k] = v;
+    }
+    out.card = card;
+    panels[this._selected] = out;
+    const config = { ...this._config, panels };
+    if (this._config.default === current.name && name !== current.name) config.default = name;
+    this._last.panels = JSON.stringify(panels);
+    this._fire(config);
+  }
+
+  _picked(ev) {
+    ev.stopPropagation();
+    const config = ev.detail && ev.detail.config;
+    if (!config) return;
+    const panels = this._panels().slice();
+    const taken = new Set(this._names());
+    let n = panels.length + 1;
+    while (taken.has(`panel${n}`)) n += 1;
+    panels.push({ name: `panel${n}`, card: config });
+    this._setPanels(panels, panels.length - 1);
+  }
+
+  _move(dir) {
+    const panels = this._panels().slice();
+    const from = this._selected;
+    const to = from + dir;
+    if (to < 0 || to >= panels.length) return;
+    [panels[from], panels[to]] = [panels[to], panels[from]];
+    this._setPanels(panels, to);
+  }
+
+  _copy() {
+    try {
+      const { card } = this._split(this._panels()[this._selected]);
+      sessionStorage.setItem("dashboardCardClipboard", JSON.stringify(card));
+    } catch (err) {
+      /* the clipboard is optional */
+    }
+  }
+
+  _cut() {
+    this._copy();
+    this._delete();
+  }
+
+  _delete() {
+    const panels = this._panels().slice();
+    panels.splice(this._selected, 1);
+    this._setPanels(panels, Math.max(0, this._selected - 1));
   }
 
   _refresh() {
@@ -607,9 +1039,19 @@ class PopInCardEditor extends HTMLElement {
       const v = this._config[key];
       data[key] = v === undefined || v === null ? PI_DEFAULTS[key] : v;
     }
-    for (const key of ["id", "default"]) if (this._config[key] !== undefined) data[key] = this._config[key];
+    if (this._config.id !== undefined) data.id = this._config.id;
+    data.default = this._config.default === undefined ? PI_NONE : this._config.default;
     this._form.data = data;
     this._form.schema = this._schema();
+    const wantPanels = this._useCardEditor();
+    if (!this._mode || (wantPanels && this._mode !== "panels") || (!wantPanels && this._mode !== "fallback")) {
+      if (wantPanels) this._buildPanels();
+      else this._buildFallback();
+    }
+    if (this._mode === "panels") {
+      this._renderPanels();
+      return;
+    }
     const panels = this._config.panels;
     const json = JSON.stringify(panels === undefined ? null : panels);
     if (json !== this._last.panels) {
@@ -628,7 +1070,7 @@ class PopInCardEditor extends HTMLElement {
     for (const key of keys) delete out[key];
     for (const key of keys) {
       const v = value[key];
-      if (v === undefined || v === null || v === "") continue;
+      if (v === undefined || v === null || v === "" || v === PI_NONE) continue;
       if (PI_DEFAULTS[key] !== undefined && String(v) === String(PI_DEFAULTS[key])) continue;
       out[key] = v;
     }
@@ -640,17 +1082,16 @@ class PopInCardEditor extends HTMLElement {
     const detail = ev.detail || {};
     if (detail.isValid === false) return;
     const value = detail.value;
-    const error = this.shadowRoot.querySelector("#panels-error");
     const out = { ...this._config };
     if (value === null || value === undefined || (Array.isArray(value) && value.length === 0)) {
       delete out.panels;
     } else if (!Array.isArray(value)) {
-      error.textContent = "Must be a list of panels.";
+      this._error.textContent = "Must be a list of panels.";
       return;
     } else {
       out.panels = value;
     }
-    error.textContent = "";
+    this._error.textContent = "";
     this._last.panels = JSON.stringify(out.panels === undefined ? null : out.panels);
     this._fire(out);
   }

@@ -80,6 +80,10 @@ trigger:
 - A panel shown by its trigger closes when the trigger clears, after its `hold`.
 - Closing it with the close button keeps it closed until the trigger clears and fires again.
 
+## Visual editor
+
+The editor has Id and Default panel at the top, then two collapsible groups: Appearance (show close, fill height) and Behavior (slide in from, slide time). Under Panels there is one tab per panel, named after the panel, each with its own visual card editor. Under the card editor, a panel has its name and, in a collapsible group, its trigger entity, the states it shows for, priority, hold and timeout. The toolbar above the card editor switches to the code editor and moves, copies, cuts or deletes the panel. Panels follow the order of the tabs, which sets the slide direction. If Home Assistant's card editor is not available, the panels are one YAML list.
+
 ## Commands
 
 From a tile, use a `fire-dom-event` action (for example as a hold action). Home Assistant sends it to the page, and the card listens:

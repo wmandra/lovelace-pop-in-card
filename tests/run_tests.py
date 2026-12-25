@@ -266,24 +266,147 @@ def run():
         wait(160)
         check("then the panel slides in", names() == ["climate", "camera"], names())
 
-        # 12. Editor.
+        # 12. Editor without Home Assistant's card editor: the options and a YAML list of panels.
         make({"panels": PANELS, "default": "climate"})
-        js("""() => { window.ed = document.createElement('pop-in-card-editor'); window.fired = []; window.ed.addEventListener('config-changed', e => window.fired.push(e.detail.config)); window.ed.setConfig({ panels: [{ name: 'a', card: { type: 'x' } }] }); document.body.appendChild(window.ed); }""")
-        d = js("window.ed._form.data")
-        check("editor shows defaults", d["slide"] == 350 and d["from"] == "right" and d["close_button"] is True, d)
-        names_ = [s["name"] for s in js("window.ed._form.schema")]
-        check("editor offers the options", names_ == ["id", "default", "slide", "from", "close_button", "fill"], names_)
-        js("window.ed._form.dispatchEvent(new CustomEvent('value-changed', { detail: { value: { ...window.ed._form.data, from: 'left', slide: 350 } } }))")
-        out = js("window.fired[window.fired.length - 1]")
-        check("editor saves a changed option and drops defaults", out.get("from") == "left" and "slide" not in out and out["panels"][0]["name"] == "a", out)
-        js("window.ed._yaml.dispatchEvent(new CustomEvent('value-changed', { detail: { value: [{ name: 'b', card: { type: 'y' } }], isValid: true } }))")
-        out = js("window.fired[window.fired.length - 1]")
-        check("editor saves the panels", out["panels"][0]["name"] == "b", out)
-        js("window.ed._yaml.dispatchEvent(new CustomEvent('value-changed', { detail: { value: { a: 1 }, isValid: true } }))")
-        check("editor rejects panels that are not a list", "list" in js("window.ed.shadowRoot.querySelector('#panels-error').textContent"))
-        d = js("window.ed._form.schema.find(s => s.name === 'default').selector.select.options.map(o => o.value)")
-        check("the default choices are the panel names", d == ["b"], d)
-        js("() => { window.ed.remove(); }")
+        r = js(
+            """() => {
+              const ed = document.createElement('pop-in-card-editor');
+              document.body.appendChild(ed);
+              const events = [];
+              ed.addEventListener('config-changed', e => events.push(e.detail.config));
+              ed.setConfig({panels: [{name: 'a', card: {type: 'x'}}]});
+              const form = ed._form;
+              const out = {data: {...form.data}};
+              out.top = form.schema.filter(s => !s.type).map(s => s.name);
+              out.groups = form.schema.filter(s => s.type === 'expandable').map(g => [g.title, g.schema.map(s => s.name)]);
+              out.expanded = form.schema.filter(s => s.type === 'expandable').map(g => !!g.expanded);
+              out.labels = ['close_button', 'fill', 'from', 'slide', 'id', 'default'].map(n => form.computeLabel({name: n}));
+              out.helper = form.computeHelper({name: 'slide'});
+              const fire = (v) => form.dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...form.data, ...v}}}));
+              fire({from: 'left', slide: 350});
+              out.afterFrom = events[events.length - 1];
+              fire({default: 'a'});
+              out.afterDefault = events[events.length - 1];
+              fire({default: '__none__'});
+              out.afterNone = events[events.length - 1];
+              fire({close_button: false, fill: false, slide: 500});
+              out.afterAppearance = events[events.length - 1];
+              out.defaults = form.schema.find(s => s.name === 'default').selector.select.options.map(o => o.value);
+              out.hasYaml = !!ed.shadowRoot.querySelector('ha-yaml-editor');
+              ed._yaml.dispatchEvent(new CustomEvent('value-changed', {detail: {value: [{name: 'b', card: {type: 'y'}}], isValid: true}}));
+              out.afterYaml = events[events.length - 1];
+              ed._yaml.dispatchEvent(new CustomEvent('value-changed', {detail: {value: {a: 1}, isValid: true}}));
+              out.error = ed.shadowRoot.querySelector('#panels-error').textContent;
+              ed.remove();
+              return out;
+            }"""
+        )
+        d = r["data"]
+        check("editor shows defaults", d["slide"] == 350 and d["from"] == "right" and d["close_button"] is True and d["fill"] is True and d["default"] == "__none__", d)
+        check("only Id and Default panel are always shown", r["top"] == ["id", "default"], r["top"])
+        check("the other options sit under Appearance and Behavior", r["groups"] == [["Appearance", ["close_button", "fill"]], ["Behavior", ["from", "slide"]]], r["groups"])
+        check("the groups start collapsed", not any(r["expanded"]), r["expanded"])
+        check("the options have the requested names", r["labels"][:4] == ["Show close", "Fill height", "Slide in from", "Slide time (ms)"] and r["labels"][4:] == ["Id", "Default panel"], r["labels"])
+        check("a helper includes the default", "Default: 350" in (r["helper"] or ""), r["helper"])
+        check("editor saves a changed option and drops defaults", r["afterFrom"].get("from") == "left" and "slide" not in r["afterFrom"] and r["afterFrom"]["panels"][0]["name"] == "a", r["afterFrom"])
+        check("choosing a default panel saves it", r["afterDefault"].get("default") == "a", r["afterDefault"])
+        check("None removes the default", "default" not in r["afterNone"], r["afterNone"])
+        check("appearance options save when they differ from the defaults", r["afterAppearance"].get("close_button") is False and r["afterAppearance"].get("fill") is False and r["afterAppearance"].get("slide") == 500, r["afterAppearance"])
+        check("the default choices are None and the panel names", r["defaults"] == ["__none__", "a"], r["defaults"])
+        check("without Home Assistant's card editor the panels are a YAML list", r["hasYaml"] and r["afterYaml"]["panels"][0]["name"] == "b", r)
+        check("editor rejects panels that are not a list", "list" in r["error"], r["error"])
+
+        # 13. Editor with Home Assistant's card editor: one tab and one visual editor per panel.
+        r = js(
+            """async () => {
+              customElements.define('hui-card-element-editor', class extends HTMLElement {
+                set value(v) { this._v = v; this.dataset.type = v.type; }
+                toggleMode() { window.__toggled = true; }
+                emit(config) { this.dispatchEvent(new CustomEvent('config-changed', {detail: {config, guiModeAvailable: true}})); }
+              });
+              customElements.define('hui-card-picker', class extends HTMLElement {
+                pick(config) { this.dispatchEvent(new CustomEvent('config-changed', {detail: {config}})); }
+              });
+              const ed = document.createElement('pop-in-card-editor');
+              document.body.appendChild(ed);
+              const events = [];
+              ed.addEventListener('config-changed', e => events.push(e.detail.config));
+              ed.setConfig({default: 'b', panels: [
+                {name: 'a', card: {type: 'x'}},
+                {name: 'b', priority: 2, hold: 30, trigger: {entity: 'binary_sensor.bell', state: ['on']}, card: {type: 'y', entity: 'e.1'}},
+              ]});
+              const q = (s) => ed.shadowRoot.querySelector(s);
+              const pf = () => q('.panelform');
+              const last = () => events[events.length - 1];
+              const setPanel = (v) => pf().dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...pf().data, ...v}}}));
+              const out = {};
+              out.groupsExpanded = JSON.parse(JSON.stringify(pf().schema)).filter(g => g.type === 'expandable').map(g => !!g.expanded);
+              out.order = [...q('#panels').children].map(e => e.className).filter(c => c === 'cardeditor' || c === 'panelform');
+              out.tabs = [...ed.shadowRoot.querySelectorAll('.tab:not(.add)')].map(b => b.textContent);
+              out.first = q('hui-card-element-editor').dataset.type;
+              out.noYaml = !q('ha-yaml-editor') && !q('textarea');
+              out.firstData = {...pf().data};
+              q('.tab:nth-child(2)').click();
+              out.second = q('hui-card-element-editor').dataset.type;
+              out.secondData = {...pf().data};
+              out.stripped = q('hui-card-element-editor')._v.name === undefined && q('hui-card-element-editor')._v.priority === undefined && q('hui-card-element-editor')._v.trigger === undefined;
+              q('hui-card-element-editor').emit({type: 'y', entity: 'e.2'});
+              out.afterCard = last().panels[1];
+              setPanel({priority: 5, hold: 0, trigger_entity: 'sensor.mode', trigger_state: 'home, away'});
+              out.afterOptions = last().panels[1];
+              setPanel({trigger_state: '', trigger_not_state: 'away'});
+              out.afterNot = last().panels[1].trigger;
+              setPanel({trigger_entity: ''});
+              out.afterNoTrigger = last().panels[1];
+              const before = events.length;
+              setPanel({name: 'a'});
+              out.dupError = q('#panels-error').textContent;
+              out.dupEmitted = events.length !== before;
+              setPanel({name: ''});
+              out.emptyError = q('#panels-error').textContent;
+              setPanel({name: 'second'});
+              out.renamed = {tabs: [...ed.shadowRoot.querySelectorAll('.tab:not(.add)')].map(b => b.textContent), default: last().default, error: q('#panels-error').textContent};
+              q('.toolbar .prev').click();
+              out.afterMove = last().panels.map(p => p.name);
+              out.activeAfterMove = q('.tab.active').textContent;
+              q('.toolbar .toggle').click();
+              out.toggled = window.__toggled === true;
+              q('.tab.add').click();
+              out.picker = !!q('hui-card-picker');
+              out.formHidden = pf().hidden;
+              q('hui-card-picker').pick({type: 'c'});
+              out.afterAdd = last().panels.map(p => p.name);
+              out.addedCard = last().panels[2].card;
+              out.activeAfterAdd = q('.tab.active').textContent;
+              q('.toolbar .copy').click();
+              out.clip = sessionStorage.getItem('dashboardCardClipboard');
+              q('.tab:nth-child(1)').click();
+              q('.toolbar .delete').click();
+              out.afterDelete = {names: last().panels.map(p => p.name), default: last().default};
+              ed.remove();
+              return out;
+            }"""
+        )
+        check("the groups in the panel form start collapsed", not any(r["groupsExpanded"]), r["groupsExpanded"])
+        check("the card editor comes before the panel options", r["order"] == ["cardeditor", "panelform"], r["order"])
+        check("one tab per panel, named after the panel", r["tabs"] == ["a", "b"], r["tabs"])
+        check("each panel gets its own visual editor and no YAML list", r["first"] == "x" and r["noYaml"], r)
+        check("a panel with no trigger shows empty trigger fields", r["firstData"]["name"] == "a" and r["firstData"]["trigger_entity"] == "" and r["firstData"]["priority"] == 0, r["firstData"])
+        check("selecting a tab shows that panel's card and options", r["second"] == "y" and r["secondData"]["name"] == "b" and r["secondData"]["trigger_entity"] == "binary_sensor.bell" and r["secondData"]["trigger_state"] == "on" and r["secondData"]["priority"] == 2 and r["secondData"]["hold"] == 30, r["secondData"])
+        check("the card editor only sees the card", r["stripped"])
+        check("editing a card keeps the panel's options", r["afterCard"] == {"name": "b", "priority": 2, "hold": 30, "trigger": {"entity": "binary_sensor.bell", "state": ["on"]}, "card": {"type": "y", "entity": "e.2"}}, r["afterCard"])
+        check("editing the options keeps the card and writes the trigger", r["afterOptions"] == {"name": "b", "priority": 5, "trigger": {"entity": "sensor.mode", "state": ["home", "away"]}, "card": {"type": "y", "entity": "e.2"}}, r["afterOptions"])
+        check("a not-state trigger drops the state", r["afterNot"] == {"entity": "sensor.mode", "not_state": "away"}, r["afterNot"])
+        check("clearing the trigger entity removes the trigger", "trigger" not in r["afterNoTrigger"] and r["afterNoTrigger"]["name"] == "b", r["afterNoTrigger"])
+        check("a name used twice is refused with a message", r["dupEmitted"] is False and "another panel" in r["dupError"], (r["dupEmitted"], r["dupError"]))
+        check("an empty name is refused with a message", "needs a name" in r["emptyError"], r["emptyError"])
+        check("a rename shows on the tab and follows the default panel", r["renamed"]["tabs"] == ["a", "second"] and r["renamed"]["default"] == "second" and r["renamed"]["error"] == "", r["renamed"])
+        check("a panel moves before its neighbour and stays selected", r["afterMove"] == ["second", "a"] and r["activeAfterMove"] == "second", (r["afterMove"], r["activeAfterMove"]))
+        check("the code toggle reaches the card editor", r["toggled"])
+        check("the plus tab shows the card picker and no panel options", r["picker"] and r["formHidden"], (r["picker"], r["formHidden"]))
+        check("a picked card is appended as a new, named panel and selected", r["afterAdd"] == ["second", "a", "panel3"] and r["addedCard"] == {"type": "c"} and r["activeAfterAdd"] == "panel3", r)
+        check("copy uses the dashboard clipboard", r["clip"] == '{"type":"c"}', r["clip"])
+        check("deleting the default panel clears the default", r["afterDelete"]["names"] == ["a", "panel3"] and r["afterDelete"]["default"] is None, r["afterDelete"])
 
         browser.close()
     server.shutdown()
