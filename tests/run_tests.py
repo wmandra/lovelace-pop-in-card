@@ -590,6 +590,9 @@ def run():
             }"""
         )
         check("a card that rebuilds its shadow root gets the style back", r == FR, r)
+        make({"panels": [{"name": "bare", "card": {"type": "x", "tag": "t-leaf"}}], "panel_style": "background: rgb(5, 6, 7);\n--fc-x: transparent;\nborder-radius: 11px;", "slide": 0})
+        r = js(probe, "bare")
+        check("a style written as bare declarations applies to the card", len(r) == 1 and r[0]["bg"] == "rgb(5, 6, 7)" and r[0]["radius"] == "11px", r)
         make({"panels": panels, "slide": 0})
         r = js(probe, "coffee")
         check("with no panel_style nothing is added", all(x["bg"] != FR and not x["marked"] for x in r), r)

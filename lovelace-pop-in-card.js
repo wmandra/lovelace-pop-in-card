@@ -89,7 +89,9 @@ function piPanelCss(config, panel) {
   const own = panel.style;
   const css = own === undefined || own === null ? config.panel_style : own;
   const text = typeof css === "string" ? css.trim() : "";
-  return text === "" || text.toLowerCase() === "none" ? "" : text;
+  if (text === "" || text.toLowerCase() === "none") return "";
+  // Bare declarations (no selector, no braces) apply to the card, as in card-mod.
+  return text.includes("{") ? text : `ha-card {\n${text}\n}`;
 }
 
 /* ---------- panel style ---------- */
