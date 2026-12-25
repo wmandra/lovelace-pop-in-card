@@ -638,6 +638,83 @@ def run():
             bad = True
         check("panel_style must be text", bad)
 
+        # 16. preload
+        PRE = [
+            {"name": "base", "card": {"type": "stub", "label": "base"}},
+            {"name": "map", "preload": True, "card": {"type": "stub", "label": "map"}},
+            {"name": "water", "card": {"type": "stub", "label": "water"}},
+        ]
+        make({"panels": PRE, "default": "base", "slide": 120})
+        page.wait_for_timeout(700)
+        r = js(
+            f"""(() => {{
+              const m = {sr}.querySelector('.panel[data-panel="map"]');
+              if (!m) return null;
+              const cs = getComputedStyle(m);
+              const b = m.getBoundingClientRect();
+              return {{ pre: m.classList.contains('pre'), off: m.classList.contains('off'), vis: cs.visibility, pe: cs.pointerEvents, card: !!m.firstElementChild, h: Math.round(b.height), water: !!{sr}.querySelector('.panel[data-panel="water"]') }};
+            }})()"""
+        )
+        check("a preloaded panel is built at load, hidden, off to the side and inert", r is not None and r["pre"] and r["off"] and r["vis"] == "hidden" and r["pe"] == "none" and r["card"], r)
+        check("it is laid out at its real size while hidden (so maps and graphs draw)", r is not None and r["h"] > 50, r)
+        check("a panel without preload is not built until it is shown", r is not None and not r["water"], r)
+        js(f"window.__preCard = {sr}.querySelector('.panel[data-panel=\"map\"]').firstElementChild")
+        js("(() => window.cmd({ show: 'map' }))()")
+        page.wait_for_timeout(300)
+        r = js(
+            f"""(() => {{
+              const m = {sr}.querySelector('.panel[data-panel="map"]');
+              return {{ same: m.firstElementChild === window.__preCard, pre: m.classList.contains('pre'), off: m.classList.contains('off'), vis: getComputedStyle(m).visibility }};
+            }})()"""
+        )
+        check("showing it reveals the card that was already built (no new card)", r["same"] and not r["pre"] and not r["off"] and r["vis"] == "visible", r)
+        js("(() => window.cmd({ hide: 'map' }))()")
+        page.wait_for_timeout(400)
+        r = js(
+            f"""(() => {{
+              const m = {sr}.querySelector('.panel[data-panel="map"]');
+              return m ? {{ pre: m.classList.contains('pre'), off: m.classList.contains('off'), same: m.firstElementChild === window.__preCard }} : null;
+            }})()"""
+        )
+        check("hiding a preloaded panel keeps it built, hidden again", r is not None and r["pre"] and r["off"] and r["same"], r)
+        js("(() => window.cmd({ show: 'water' }))()")
+        page.wait_for_timeout(300)
+        js("(() => window.cmd({ hide: 'water' }))()")
+        page.wait_for_timeout(400)
+        check("a normal panel is still removed after it leaves", js(f"!{sr}.querySelector('.panel[data-panel=\"water\"]')"))
+        # asked for before the preload has built it
+        make({"panels": PRE, "default": "base", "slide": 120})
+        js("(() => window.cmd({ show: 'map' }))()")
+        page.wait_for_timeout(500)
+        r = js(f"(() => {{ const m = {sr}.querySelector('.panel[data-panel=\"map\"]'); return m ? [m.classList.contains('off'), m.classList.contains('pre'), !!m.firstElementChild, {sr}.querySelectorAll('.panel[data-panel=\"map\"]').length] : null; }})()")
+        check("a command that comes before the preload finishes still shows the panel", r == [False, False, True, 1], r)
+        # the default panel and previews ignore preload
+        make({"panels": [{"name": "base", "preload": True, "card": {"type": "stub", "label": "base"}}], "default": "base", "slide": 120})
+        page.wait_for_timeout(500)
+        check("preload on the default panel changes nothing", js(f"{sr}.querySelectorAll('.panel').length") == 1 and js(f"{sr}.querySelector('.panel').classList.contains('pre')") is False)
+        r = js(
+            """(() => {
+              const out = {};
+              const ed = document.createElement('pop-in-card-editor');
+              document.body.appendChild(ed);
+              const events = [];
+              ed.addEventListener('config-changed', e => events.push(e.detail.config));
+              ed.setConfig({panels: [{name: 'a', preload: true, card: {type: 'x'}}, {name: 'b', card: {type: 'y'}}]});
+              const pf = () => ed.shadowRoot.querySelector('.panelform');
+              out.a = pf().data.preload;
+              out.schema = JSON.stringify(pf().schema).includes('"preload"');
+              ed.shadowRoot.querySelector('.tab:nth-child(2)').click();
+              out.b = pf().data.preload;
+              pf().dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...pf().data, preload: true}}}));
+              out.set = events[events.length - 1].panels[1].preload;
+              pf().dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...pf().data, preload: false}}}));
+              out.cleared = 'preload' in events[events.length - 1].panels[1];
+              ed.remove();
+              return out;
+            })()"""
+        )
+        check("the editor shows and saves the preload switch (omitted when off)", r["a"] is True and r["schema"] and r["b"] is False and r["set"] is True and r["cleared"] is False, r)
+
         browser.close()
     server.shutdown()
     print()

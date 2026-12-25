@@ -67,6 +67,7 @@ Put the card in its own section. Give it height with the layout options (`grid_o
 | `priority` | `0` | The higher number wins when several panels want to be shown. |
 | `hold` | `0` | Seconds the panel stays after its trigger clears. |
 | `timeout` | `0` | Seconds before a panel shown by a command closes by itself. `0` keeps it until it is closed. |
+| `preload` | `false` | Build this panel shortly after the card loads and keep it, hidden, so it appears at once (good for maps and graphs that take a while to draw). Its data stays live while hidden. Do not use it on camera panels: the stream would keep running. Ignored on the default panel and in the editor preview. |
 | `style` | none | CSS for this panel only. It replaces `panel_style`. `none` (or an empty string) gives this panel no style. |
 
 ### Triggers
@@ -84,7 +85,7 @@ trigger:
 
 ## Visual editor
 
-The editor has Id and Default panel at the top, then two collapsible groups: Appearance (show close, fill height) and Behavior (slide in from, slide time). Under Panels there is one tab per panel, named after the panel, each with its own visual card editor. Under the card editor, a panel has its name and, in a collapsible group, its trigger entity, the states it shows for, priority, hold and timeout. The toolbar above the card editor switches to the code editor and moves, copies, cuts or deletes the panel. Panels follow the order of the tabs, which sets the slide direction. If Home Assistant's card editor is not available, the panels are one YAML list.
+The editor has Id and Default panel at the top, then two collapsible groups: Appearance (show close, fill height) and Behavior (slide in from, slide time). Under Panels there is one tab per panel, named after the panel, each with its own visual card editor. Under the card editor, a panel has its name and, in a collapsible group, its trigger entity, the states it shows for, priority, hold and timeout, and a Loading group with the preload switch. The toolbar above the card editor switches to the code editor and moves, copies, cuts or deletes the panel. Panels follow the order of the tabs, which sets the slide direction. If Home Assistant's card editor is not available, the panels are one YAML list.
 
 The preview in the editor dialog shows the panel of the tab you are on and follows tab changes, even when the card has no default panel. Cards on a dashboard are not affected.
 

@@ -60,6 +60,7 @@ function piNormalize(config) {
     panel.priority = Number(p.priority) || 0;
     panel.hold = Math.max(0, Number(p.hold) || 0);
     panel.timeout = Math.max(0, Number(p.timeout) || 0);
+    panel.preload = p.preload === true;
     return panel;
   });
   if (out.default === "" || out.default === null) delete out.default;
@@ -289,6 +290,7 @@ class PopInCard extends HTMLElement {
     this._build();
     this._updateTriggers();
     this._evaluate();
+    this._schedulePreload();
   }
 
   getCardSize() {
@@ -306,6 +308,7 @@ class PopInCard extends HTMLElement {
     if (this._config) {
       this._updateTriggers();
       this._evaluate();
+      this._schedulePreload();
     }
   }
 
@@ -358,6 +361,7 @@ class PopInCard extends HTMLElement {
         }
         .panel > * { display: block; }
         .fill .panel > * { height: 100%; box-sizing: border-box; }
+        .panel.pre { visibility: hidden; pointer-events: none; }
         .from-right .panel.off { transform: translateX(100%); }
         .from-left .panel.off { transform: translateX(-100%); }
         .from-top .panel.off { transform: translateY(-100%); }
@@ -600,11 +604,24 @@ class PopInCard extends HTMLElement {
   _mount(name, animate) {
     const def = this._config.default || null;
     let rec = this._recs.get(name);
+    if (rec && rec.pre && !rec.card) {
+      // Asked for before its preload finished: start over the normal way.
+      rec.dead = true;
+      rec.wrap.remove();
+      this._recs.delete(name);
+      rec = undefined;
+    }
     if (rec) {
       if (rec.timer) clearTimeout(rec.timer);
       rec.timer = null;
       rec.leaving = false;
       if (name !== def) rec.wrap.style.zIndex = String(++this._z);
+      if (rec.pre) {
+        // A preloaded panel is already built and drawn: show it, then let it slide in.
+        rec.pre = false;
+        rec.wrap.classList.remove("pre");
+        void rec.wrap.offsetWidth;
+      }
       rec.wrap.classList.remove("off");
       return;
     }
@@ -645,6 +662,46 @@ class PopInCard extends HTMLElement {
     });
   }
 
+  /* Panels with preload: true are built shortly after the card loads, hidden and inert, so they are
+     ready (and drawn at their real size) when something asks for them. */
+  _schedulePreload() {
+    if (!this._config || !this._config.panels.some((p) => p.preload)) return;
+    if (this._preloadTimer) clearTimeout(this._preloadTimer);
+    this._preloadTimer = this._later(300, () => {
+      this._preloadTimer = null;
+      this._preload();
+    });
+  }
+
+  _preload() {
+    if (!this._config || !this._stage || !this.isConnected || this._previewing()) return;
+    const def = this._config.default || null;
+    for (const panel of this._config.panels) {
+      if (!panel.preload || panel.name === def || this._recs.has(panel.name)) continue;
+      this._mountHidden(panel);
+    }
+  }
+
+  _mountHidden(panel) {
+    const name = panel.name;
+    const wrap = document.createElement("div");
+    wrap.className = "panel off pre";
+    wrap.dataset.panel = name;
+    const rec = { name, wrap, card: null, timer: null, leaving: false, dead: false, pre: true };
+    this._recs.set(name, rec);
+    this._stage.appendChild(wrap);
+    this._makeCard(panel.card).then((card) => {
+      if (rec.dead) return;
+      if (card) {
+        rec.card = card;
+        if (this._hass) card.hass = this._hass;
+        wrap.appendChild(card);
+        const css = piPanelCss(this._config, panel);
+        if (css && !(card instanceof HTMLDivElement && card.className === "error")) rec.styler = new PiPanelStyler(card, css);
+      }
+    });
+  }
+
   _unmount(name, covered) {
     const rec = this._recs.get(name);
     if (!rec || rec.leaving) return;
@@ -652,6 +709,15 @@ class PopInCard extends HTMLElement {
     if (!covered) rec.wrap.classList.add("off");
     rec.timer = setTimeout(() => {
       if (!rec.leaving) return;
+      const panel = this._panel(name);
+      if (panel && panel.preload && name !== (this._config.default || null) && rec.card) {
+        // A preloaded panel stays built, hidden off to the side, for the next time.
+        rec.leaving = false;
+        rec.timer = null;
+        rec.pre = true;
+        rec.wrap.classList.add("off", "pre");
+        return;
+      }
       rec.dead = true;
       if (rec.styler) rec.styler.dispose();
       rec.wrap.remove();
@@ -711,6 +777,7 @@ const PI_PANEL_LABELS = {
   priority: "Priority",
   hold: "Hold (seconds)",
   timeout: "Close after (seconds)",
+  preload: "Build when the card loads",
 };
 
 const PI_PANEL_HELPERS = {
@@ -721,6 +788,7 @@ const PI_PANEL_HELPERS = {
   priority: "The highest priority wins when several panels want to show. A command wins a tie.",
   hold: "Seconds the panel stays after its trigger clears.",
   timeout: "Close a panel that a command opened after this many seconds. 0 keeps it open.",
+  preload: "Build this panel when the card loads and keep it, so it appears at once. Its data stays live while hidden. Not for cameras.",
   style: "Leave empty to use the card's panel style. Write none for no style on this panel, or your own CSS to replace it.",
 };
 
@@ -857,6 +925,12 @@ class PopInCardEditor extends HTMLElement {
           { name: "timeout", selector: { number: { min: 0, mode: "box" } } },
         ],
       },
+      {
+        type: "expandable",
+        title: "Loading",
+        icon: "mdi:timer-sand",
+        schema: [{ name: "preload", selector: { boolean: {} } }],
+      },
     ];
   }
 
@@ -976,6 +1050,7 @@ class PopInCardEditor extends HTMLElement {
       priority: panel.priority === undefined ? 0 : panel.priority,
       hold: panel.hold === undefined ? 0 : panel.hold,
       timeout: panel.timeout === undefined ? 0 : panel.timeout,
+      preload: panel.preload === true,
     };
   }
 
@@ -1195,6 +1270,7 @@ class PopInCardEditor extends HTMLElement {
     if (priority) out.priority = priority;
     if (hold) out.hold = hold;
     if (timeout) out.timeout = timeout;
+    if (value.preload === true) out.preload = true;
     const entity = typeof value.trigger_entity === "string" ? value.trigger_entity.trim() : "";
     if (entity) {
       const trigger = { entity };
@@ -1205,7 +1281,7 @@ class PopInCardEditor extends HTMLElement {
       out.trigger = trigger;
     }
     for (const [k, v] of Object.entries(rest)) {
-      if (!["name", "priority", "hold", "timeout", "trigger", "style"].includes(k)) out[k] = v;
+      if (!["name", "priority", "hold", "timeout", "trigger", "style", "preload"].includes(k)) out[k] = v;
     }
     out.card = card;
     panels[this._selected] = out;
