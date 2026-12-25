@@ -73,7 +73,151 @@ function piNormalize(config) {
   out.slide = slide;
   out.close_button = out.close_button === undefined ? PI_DEFAULTS.close_button : !!out.close_button;
   out.fill = out.fill === undefined ? PI_DEFAULTS.fill : !!out.fill;
+  if (out.panel_style !== undefined && out.panel_style !== null && typeof out.panel_style !== "string") {
+    throw new Error("'panel_style' must be CSS text");
+  }
+  for (const p of out.panels) {
+    if (p.style !== undefined && p.style !== null && typeof p.style !== "string") {
+      throw new Error(`Panel '${p.name}': 'style' must be CSS text`);
+    }
+  }
   return out;
+}
+
+/* The CSS a panel gets: its own 'style' if it has one (empty or 'none' means no style), else the card's 'panel_style'. */
+function piPanelCss(config, panel) {
+  const own = panel.style;
+  const css = own === undefined || own === null ? config.panel_style : own;
+  const text = typeof css === "string" ? css.trim() : "";
+  return text === "" || text.toLowerCase() === "none" ? "" : text;
+}
+
+/* ---------- panel style ---------- */
+
+const PI_STYLE_ATTR = "data-pop-in-panel-style";
+const PI_STYLE_SKIP = new Set(["gap-card", "style", "script", "svg", "canvas"]);
+const PI_SCAN_LIMIT = 6000;
+const PI_RESCAN_MS = [300, 1500];
+
+function piHasBackground(el) {
+  const cs = getComputedStyle(el);
+  if (cs.backgroundImage && cs.backgroundImage !== "none") return true;
+  const c = (cs.backgroundColor || "").trim().toLowerCase();
+  if (c === "" || c === "transparent") return false;
+  const slash = c.match(/\/\s*([\d.]+)(%?)/);
+  if (slash) return parseFloat(slash[1]) / (slash[2] ? 100 : 1) > 0;
+  const comma = c.match(/^rgba?\(([^)]*)\)$/);
+  if (comma) {
+    const parts = comma[1].split(",");
+    if (parts.length === 4) return parseFloat(parts[3]) > 0;
+  }
+  return true;
+}
+
+/* Puts the panel style on the outermost ha-card that paints a background, down each branch of a panel's card
+   tree (stacks have none of their own, a gap card is skipped, and nothing goes inside a styled card). The
+   CSS sits in a cascade layer in the shadow root that holds the ha-card, so card_mod styles win where they
+   conflict and both apply where they do not. */
+class PiPanelStyler {
+  constructor(card, css) {
+    this._card = card;
+    this._css = css;
+    this._layer = typeof CSSLayerBlockRule !== "undefined";
+    this._observers = new Map();
+    this._styled = new Set();
+    this._timers = [];
+    this._frame = 0;
+    this._dead = false;
+    this._mutated = (records) => {
+      const ours = (n) => n.nodeType === 1 && n.hasAttribute && n.hasAttribute(PI_STYLE_ATTR);
+      const real = records.some((r) => [...r.addedNodes, ...r.removedNodes].some((n) => !ours(n)) || r.type !== "childList");
+      if (real) this._schedule(true);
+    };
+    this._schedule(true);
+  }
+
+  dispose() {
+    this._dead = true;
+    if (this._frame) cancelAnimationFrame(this._frame);
+    for (const t of this._timers) clearTimeout(t);
+    this._timers = [];
+    for (const o of this._observers.values()) o.disconnect();
+    this._observers.clear();
+    for (const root of this._styled) {
+      const el = root.querySelector && root.querySelector(`style[${PI_STYLE_ATTR}]`);
+      if (el) el.remove();
+    }
+    this._styled.clear();
+  }
+
+  _schedule(withTimers) {
+    if (this._dead) return;
+    if (!this._frame) {
+      this._frame = requestAnimationFrame(() => {
+        this._frame = 0;
+        this.scan();
+      });
+    }
+    if (withTimers) {
+      for (const t of this._timers) clearTimeout(t);
+      this._timers = PI_RESCAN_MS.map((ms) => setTimeout(() => this.scan(), ms));
+    }
+  }
+
+  scan() {
+    if (this._dead) return;
+    this._count = 0;
+    this._visit(this._card);
+    // A card that rebuilt its shadow root has lost the style: put it back.
+    for (const root of this._styled) {
+      if (root.isConnected !== false && !root.querySelector(`style[${PI_STYLE_ATTR}]`)) this._inject(root);
+    }
+  }
+
+  _observe(root) {
+    if (this._observers.has(root)) return;
+    const o = new MutationObserver(this._mutated);
+    o.observe(root, { childList: true, subtree: true });
+    this._observers.set(root, o);
+  }
+
+  _inject(root) {
+    let el = root.querySelector(`style[${PI_STYLE_ATTR}]`);
+    if (!el) {
+      el = document.createElement("style");
+      el.setAttribute(PI_STYLE_ATTR, "");
+      root.insertBefore(el, root.firstChild);
+    }
+    const text = this._layer ? `@layer pop-in-panel {\n${this._css}\n}` : this._css;
+    if (el.textContent !== text) el.textContent = text;
+    this._styled.add(root);
+  }
+
+  _visitChildren(parent) {
+    for (const child of parent.children) this._visit(child);
+  }
+
+  _visit(el) {
+    if (this._dead || ++this._count > PI_SCAN_LIMIT) return;
+    if (el.nodeType !== 1 || PI_STYLE_SKIP.has(el.localName)) return;
+    if (el.localName === "ha-card") {
+      const root = el.getRootNode();
+      if (el.hasAttribute(PI_STYLE_ATTR) || piHasBackground(el)) {
+        if (root instanceof ShadowRoot) {
+          el.setAttribute(PI_STYLE_ATTR, "");
+          this._inject(root);
+        }
+        return;
+      }
+      this._visitChildren(el);
+      return;
+    }
+    if (el.shadowRoot) {
+      this._observe(el.shadowRoot);
+      this._visitChildren(el.shadowRoot);
+    }
+    this._visitChildren(el);
+  }
 }
 
 /* ---------- the card ---------- */
@@ -146,6 +290,7 @@ class PopInCard extends HTMLElement {
     for (const [name, rec] of [...this._recs]) {
       if (!rec.leaving) continue;
       rec.dead = true;
+      if (rec.styler) rec.styler.dispose();
       rec.wrap.remove();
       this._recs.delete(name);
     }
@@ -223,7 +368,10 @@ class PopInCard extends HTMLElement {
 
   _reset() {
     this._clearTimers();
-    for (const rec of this._recs.values()) rec.dead = true;
+    for (const rec of this._recs.values()) {
+      rec.dead = true;
+      if (rec.styler) rec.styler.dispose();
+    }
     this._recs.clear();
     this._shown = null;
     this._manual = null;
@@ -460,6 +608,8 @@ class PopInCard extends HTMLElement {
         rec.card = card;
         if (this._hass) card.hass = this._hass;
         wrap.appendChild(card);
+        const css = piPanelCss(this._config, panel);
+        if (css && !(card instanceof HTMLDivElement && card.className === "error")) rec.styler = new PiPanelStyler(card, css);
       }
       if (animate) frames(() => {
         if (fallback) clearTimeout(fallback);
@@ -476,6 +626,7 @@ class PopInCard extends HTMLElement {
     rec.timer = setTimeout(() => {
       if (!rec.leaving) return;
       rec.dead = true;
+      if (rec.styler) rec.styler.dispose();
       rec.wrap.remove();
       if (this._recs.get(name) === rec) this._recs.delete(name);
     }, this._config.slide + 40);
@@ -511,6 +662,7 @@ const PI_LABELS = {
   fill: "Fill height",
   from: "Slide in from",
   slide: "Slide time (ms)",
+  panel_style: "CSS",
 };
 
 const PI_HELPERS = {
@@ -520,6 +672,7 @@ const PI_HELPERS = {
   fill: "Stretch each panel card to the height of the section, so every panel is the same size. The card needs to fill its own height too; see the README.",
   from: "The side a panel slides in from.",
   slide: "How long the slide takes.",
+  panel_style: "CSS added to the outermost card of every panel that has a background, for example one frosted look for all panels. Write it like card_mod: ha-card { ... }. Do not use !important, so card_mod on a card still wins. A panel can replace it with its own style.",
 };
 
 const PI_PANEL_LABELS = {
@@ -527,6 +680,7 @@ const PI_PANEL_LABELS = {
   trigger_entity: "Trigger entity",
   trigger_state: "Show while the state is",
   trigger_not_state: "Show while the state is not",
+  style: "CSS",
   priority: "Priority",
   hold: "Hold (seconds)",
   timeout: "Close after (seconds)",
@@ -540,6 +694,7 @@ const PI_PANEL_HELPERS = {
   priority: "The highest priority wins when several panels want to show. A command wins a tie.",
   hold: "Seconds the panel stays after its trigger clears.",
   timeout: "Close a panel that a command opened after this many seconds. 0 keeps it open.",
+  style: "Leave empty to use the card's panel style. Write none for no style on this panel, or your own CSS to replace it.",
 };
 
 const PI_NONE = "__none__";
@@ -644,12 +799,24 @@ class PopInCardEditor extends HTMLElement {
           { name: "slide", selector: { number: { min: 0, max: 3000, step: 50, mode: "box" } } },
         ],
       },
+      {
+        type: "expandable",
+        title: "Panel style",
+        icon: "mdi:format-paint",
+        schema: [{ name: "panel_style", selector: { text: { multiline: true } } }],
+      },
     ];
   }
 
   _panelSchema() {
     return [
       { name: "name", selector: { text: {} } },
+      {
+        type: "expandable",
+        title: "Panel style",
+        icon: "mdi:format-paint",
+        schema: [{ name: "style", selector: { text: { multiline: true } } }],
+      },
       {
         type: "expandable",
         title: "Trigger and timing",
@@ -775,6 +942,7 @@ class PopInCardEditor extends HTMLElement {
     const list = (v) => (v === undefined ? "" : (Array.isArray(v) ? v : [v]).join(", "));
     return {
       name: panel.name || "",
+      style: typeof panel.style === "string" ? panel.style : "",
       trigger_entity: t ? t.entity || "" : "",
       trigger_state: t ? (t.state === undefined && t.not_state === undefined ? "on" : list(t.state)) : "",
       trigger_not_state: t ? list(t.not_state) : "",
@@ -991,6 +1159,8 @@ class PopInCardEditor extends HTMLElement {
     this._error.textContent = "";
     const { card, rest } = this._split(current);
     const out = { name };
+    const css = typeof value.style === "string" ? value.style : "";
+    if (css.trim() !== "") out.style = css;
     const num = (v) => (v === "" || v === undefined || v === null ? 0 : Number(v));
     const priority = num(value.priority);
     const hold = num(value.hold);
@@ -1008,7 +1178,7 @@ class PopInCardEditor extends HTMLElement {
       out.trigger = trigger;
     }
     for (const [k, v] of Object.entries(rest)) {
-      if (!["name", "priority", "hold", "timeout", "trigger"].includes(k)) out[k] = v;
+      if (!["name", "priority", "hold", "timeout", "trigger", "style"].includes(k)) out[k] = v;
     }
     out.card = card;
     panels[this._selected] = out;
@@ -1066,6 +1236,7 @@ class PopInCardEditor extends HTMLElement {
       data[key] = v === undefined || v === null ? PI_DEFAULTS[key] : v;
     }
     if (this._config.id !== undefined) data.id = this._config.id;
+    data.panel_style = typeof this._config.panel_style === "string" ? this._config.panel_style : "";
     data.default = this._config.default === undefined ? PI_NONE : this._config.default;
     this._form.data = data;
     this._form.schema = this._schema();
@@ -1091,7 +1262,7 @@ class PopInCardEditor extends HTMLElement {
     ev.stopPropagation();
     const value = ev.detail && ev.detail.value;
     if (!value) return;
-    const keys = [...Object.keys(PI_DEFAULTS), "id", "default"];
+    const keys = [...Object.keys(PI_DEFAULTS), "id", "default", "panel_style"];
     const out = { ...this._config };
     for (const key of keys) delete out[key];
     for (const key of keys) {

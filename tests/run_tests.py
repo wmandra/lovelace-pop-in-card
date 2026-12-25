@@ -304,7 +304,7 @@ def run():
         d = r["data"]
         check("editor shows defaults", d["slide"] == 350 and d["from"] == "right" and d["close_button"] is True and d["fill"] is True and d["default"] == "__none__", d)
         check("only Id and Default panel are always shown", r["top"] == ["id", "default"], r["top"])
-        check("the other options sit under Appearance and Behavior", r["groups"] == [["Appearance", ["close_button", "fill"]], ["Behavior", ["from", "slide"]]], r["groups"])
+        check("the other options sit under Appearance and Behavior", r["groups"] == [["Appearance", ["close_button", "fill"]], ["Behavior", ["from", "slide"]], ["Panel style", ["panel_style"]]], r["groups"])
         check("the groups start collapsed", not any(r["expanded"]), r["expanded"])
         check("the options have the requested names", r["labels"][:4] == ["Show close", "Fill height", "Slide in from", "Slide time (ms)"] and r["labels"][4:] == ["Id", "Default panel"], r["labels"])
         check("a helper includes the default", "Default: 350" in (r["helper"] or ""), r["helper"])
@@ -358,6 +358,15 @@ def run():
               out.afterNot = last().panels[1].trigger;
               setPanel({trigger_entity: ''});
               out.afterNoTrigger = last().panels[1];
+              setPanel({style: 'ha-card { color: red; }'});
+              out.styleSaved = last().panels[1].style;
+              setPanel({style: ''});
+              out.styleCleared = !('style' in last().panels[1]);
+              const main = ed.shadowRoot.querySelector('#main');
+              main.dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...main.data, panel_style: 'ha-card { color: blue; }'}}}));
+              out.mainStyle = last().panel_style;
+              main.dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...main.data, panel_style: ''}}}));
+              out.mainCleared = !('panel_style' in last());
               const before = events.length;
               setPanel({name: 'a'});
               out.dupError = q('#panels-error').textContent;
@@ -398,6 +407,8 @@ def run():
         check("editing the options keeps the card and writes the trigger", r["afterOptions"] == {"name": "b", "priority": 5, "trigger": {"entity": "sensor.mode", "state": ["home", "away"]}, "card": {"type": "y", "entity": "e.2"}}, r["afterOptions"])
         check("a not-state trigger drops the state", r["afterNot"] == {"entity": "sensor.mode", "not_state": "away"}, r["afterNot"])
         check("clearing the trigger entity removes the trigger", "trigger" not in r["afterNoTrigger"] and r["afterNoTrigger"]["name"] == "b", r["afterNoTrigger"])
+        check("a panel's own style is saved, and removed when emptied", r["styleSaved"] == "ha-card { color: red; }" and r["styleCleared"], (r["styleSaved"], r["styleCleared"]))
+        check("the card's panel style is saved from the Panel style group, and removed when emptied", r["mainStyle"] == "ha-card { color: blue; }" and r["mainCleared"], (r["mainStyle"], r["mainCleared"]))
         check("a name used twice is refused with a message", r["dupEmitted"] is False and "another panel" in r["dupError"], (r["dupEmitted"], r["dupError"]))
         check("an empty name is refused with a message", "needs a name" in r["emptyError"], r["emptyError"])
         check("a rename shows on the tab and follows the default panel", r["renamed"]["tabs"] == ["a", "second"] and r["renamed"]["default"] == "second" and r["renamed"]["error"] == "", r["renamed"])
@@ -441,6 +452,166 @@ def run():
         check("a preview card shows the selected tab's panel", r["camera"] == ["camera"], r["camera"])
         check("a preview card follows tab changes", r["remote"] == ["remote"], r["remote"])
         check("a preview card falls back to the first panel", r["fallback"] == ["climate"], r["fallback"])
+
+        # 15. panel style
+        js(
+            """() => {
+              if (customElements.get('ha-card')) return;
+              customElements.define('ha-card', class extends HTMLElement {
+                constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<style>:host{display:block;background:rgb(40,40,40)}</style><slot></slot>'; }
+              });
+              // a leaf card: one ha-card in its shadow root
+              customElements.define('t-leaf', class extends HTMLElement {
+                setConfig(c) { this.c = c; }
+                connectedCallback() { if (!this.shadowRoot) this.attachShadow({ mode: 'open' }).innerHTML = '<ha-card>leaf</ha-card>'; }
+              });
+              // like a vertical-stack: no ha-card of its own, creates its children
+              customElements.define('t-stack', class extends HTMLElement {
+                setConfig(c) { this.c = c; }
+                connectedCallback() {
+                  if (this.shadowRoot) return;
+                  const r = this.attachShadow({ mode: 'open' });
+                  const build = () => {
+                    for (const cc of this.c.cards) { const e = document.createElement(cc.tag); e.setConfig(cc); r.appendChild(e); }
+                  };
+                  if (this.c.late) setTimeout(build, 200); else build();
+                }
+              });
+              // like stack-in-card: its own ha-card holding the child cards
+              customElements.define('t-stackin', class extends HTMLElement {
+                setConfig(c) { this.c = c; }
+                connectedCallback() {
+                  if (this.shadowRoot) return;
+                  const r = this.attachShadow({ mode: 'open' });
+                  const card = document.createElement('ha-card');
+                  if (this.c.transparent) card.style.background = 'none';
+                  r.appendChild(card);
+                  for (const cc of this.c.cards) { const e = document.createElement(cc.tag); e.setConfig(cc); card.appendChild(e); }
+                }
+              });
+              customElements.define('gap-card', class extends HTMLElement {
+                setConfig(c) { this.c = c; }
+                connectedCallback() { if (!this.shadowRoot) this.attachShadow({ mode: 'open' }).innerHTML = '<ha-card>gap</ha-card>'; }
+              });
+              window.loadCardHelpers = async () => ({
+                createCardElement: (cfg) => { const el = document.createElement(cfg.tag || 'stub-card'); el.setConfig(cfg); return el; },
+              });
+            }"""
+        )
+        FROST = "ha-card { background: rgba(20, 22, 26, 0.35); border-radius: 6px; }"
+        panels = [
+            {"name": "coffee", "card": {"type": "x", "tag": "t-stack", "cards": [{"tag": "gap-card"}, {"tag": "t-leaf"}]}},
+            {"name": "media", "card": {"type": "x", "tag": "t-stack", "cards": [{"tag": "t-stackin", "cards": [{"tag": "t-leaf"}, {"tag": "t-leaf"}]}]}},
+            {"name": "late", "card": {"type": "x", "tag": "t-stack", "late": True, "cards": [{"tag": "t-leaf"}]}},
+            {"name": "wrapped", "card": {"type": "x", "tag": "t-stackin", "transparent": True, "cards": [{"tag": "t-leaf"}]}},
+            {"name": "off", "style": "none", "card": {"type": "x", "tag": "t-leaf"}},
+            {"name": "own", "style": "ha-card { border-radius: 20px; }", "card": {"type": "x", "tag": "t-leaf"}},
+            {"name": "strong", "style": "ha-card:not(.zz) { background: rgb(0, 0, 200); }", "card": {"type": "x", "tag": "t-leaf"}},
+        ]
+        probe = """async (name) => {
+          await window.cmd({ show: name });
+          await new Promise((r) => setTimeout(r, 700));
+          const card = document.querySelector('pop-in-card');
+          const out = [];
+          const walk = (root) => {
+            for (const el of root.querySelectorAll('*')) {
+              if (el.localName === 'ha-card') {
+                const cs = getComputedStyle(el);
+                const owner = el.getRootNode().host;
+                out.push({ owner: owner ? owner.localName : '?', bg: cs.backgroundColor, radius: cs.borderTopLeftRadius, marked: el.hasAttribute('data-pop-in-panel-style') });
+              }
+              if (el.shadowRoot) walk(el.shadowRoot);
+            }
+          };
+          const wrap = card.shadowRoot.querySelector('.panel[data-panel="' + name + '"]');
+          walk(wrap);
+          return out;
+        }"""
+        make({"panels": panels, "panel_style": FROST, "slide": 0})
+        FR = "rgba(20, 22, 26, 0.35)"
+        r = js(probe, "coffee")
+        check("a stack with a gap card: the card after the gap gets the style, the gap card does not",
+              [x["owner"] for x in r] == ["gap-card", "t-leaf"] and r[0]["bg"] != FR and r[1]["bg"] == FR and r[1]["radius"] == "6px", r)
+        r = js(probe, "media")
+        stylers = [x for x in r if x["bg"] == FR]
+        check("a stack-in-card is styled once and the cards inside it are left alone",
+              len(r) == 3 and r[0]["owner"] == "t-stackin" and r[0]["bg"] == FR and all(x["bg"] != FR for x in r[1:]), r)
+        r = js(probe, "late")
+        check("a card that renders late still gets the style", len(r) == 1 and r[0]["bg"] == FR, r)
+        r = js(probe, "wrapped")
+        check("a transparent wrapper is passed through and the card inside gets the style",
+              len(r) == 2 and r[0]["bg"] != FR and r[1]["bg"] == FR, r)
+        r = js(probe, "off")
+        check("a panel with style none gets nothing", len(r) == 1 and r[0]["bg"] != FR and not r[0]["marked"], r)
+        r = js(probe, "own")
+        check("a panel's own style replaces the card's", len(r) == 1 and r[0]["radius"] == "20px" and r[0]["bg"] != FR, r)
+        # card_mod: an unlayered rule in the same root wins where they conflict; both apply where they do not
+        r = js(
+            """async () => {
+              await window.cmd({ show: 'coffee' });
+              await new Promise((r) => setTimeout(r, 500));
+              const card = document.querySelector('pop-in-card');
+              const stack = card.shadowRoot.querySelector('.panel[data-panel="coffee"] t-stack');
+              const leaf = stack.shadowRoot.querySelector('t-leaf');
+              const st = document.createElement('style');
+              st.textContent = 'ha-card { background: rgb(200, 0, 0); margin-left: 33px; }';
+              leaf.shadowRoot.appendChild(st);
+              const cs = getComputedStyle(leaf.shadowRoot.querySelector('ha-card'));
+              return { bg: cs.backgroundColor, margin: cs.marginLeft, radius: cs.borderTopLeftRadius };
+            }"""
+        )
+        check("card_mod wins where it conflicts and the panel style still applies elsewhere",
+              r["bg"] == "rgb(200, 0, 0)" and r["margin"] == "33px" and r["radius"] == "6px", r)
+        r = js(
+            """async () => {
+              await window.cmd({ show: 'strong' });
+              await new Promise((r) => setTimeout(r, 500));
+              const card = document.querySelector('pop-in-card');
+              const leaf = card.shadowRoot.querySelector('.panel[data-panel="strong"] t-leaf');
+              const before = getComputedStyle(leaf.shadowRoot.querySelector('ha-card')).backgroundColor;
+              const st = document.createElement('style');
+              st.textContent = 'ha-card { background: rgb(200, 0, 0); }';
+              leaf.shadowRoot.appendChild(st);
+              return { before, after: getComputedStyle(leaf.shadowRoot.querySelector('ha-card')).backgroundColor };
+            }"""
+        )
+        check("card_mod wins even against a more specific panel style", r["before"] == "rgb(0, 0, 200)" and r["after"] == "rgb(200, 0, 0)", r)
+        # a card that rebuilds its shadow root loses the style and gets it back
+        r = js(
+            """async () => {
+              await window.cmd({ show: 'late' });
+              await new Promise((r) => setTimeout(r, 500));
+              const card = document.querySelector('pop-in-card');
+              const stack = card.shadowRoot.querySelector('.panel[data-panel="late"] t-stack');
+              const leaf = stack.shadowRoot.querySelector('t-leaf');
+              leaf.shadowRoot.innerHTML = '<ha-card>again</ha-card>';
+              await new Promise((r) => setTimeout(r, 500));
+              return getComputedStyle(leaf.shadowRoot.querySelector('ha-card')).backgroundColor;
+            }"""
+        )
+        check("a card that rebuilds its shadow root gets the style back", r == FR, r)
+        make({"panels": panels, "slide": 0})
+        r = js(probe, "coffee")
+        check("with no panel_style nothing is added", all(x["bg"] != FR and not x["marked"] for x in r), r)
+        make({"panels": panels, "panel_style": FROST, "slide": 0})
+        js("async () => { await window.cmd({ show: 'coffee' }); await new Promise((r) => setTimeout(r, 400)); }")
+        before = js("document.querySelector('pop-in-card').shadowRoot.querySelectorAll('.panel').length")
+        make({"panels": panels, "slide": 0})
+        r = js(
+            """() => {
+              let n = 0;
+              const walk = (root) => { for (const el of root.querySelectorAll('*')) { if (el.matches && el.matches('style[data-pop-in-panel-style]')) n++; if (el.shadowRoot) walk(el.shadowRoot); } };
+              walk(document);
+              return n;
+            }"""
+        )
+        check("rebuilding the card without a style leaves no style behind", r == 0, r)
+        try:
+            js("(c) => document.createElement('pop-in-card').setConfig(c)", {"panels": panels, "panel_style": 5})
+            bad = False
+        except Exception:
+            bad = True
+        check("panel_style must be text", bad)
 
         browser.close()
     server.shutdown()

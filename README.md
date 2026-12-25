@@ -54,6 +54,7 @@ Put the card in its own section. Give it height with the layout options (`grid_o
 | `from` | `right` | The side panels slide in from: `right`, `left`, `top` or `bottom`. |
 | `slide` | `350` | Slide time in milliseconds. |
 | `close_button` | `true` | Show a round close button on a panel that is not the default. |
+| `panel_style` | none | CSS put on the outermost card of every panel that paints a background (see Panel style below). |
 | `fill` | `true` | Stretch each panel's card to the full height of the section, so every panel is the same size. A card that draws its own frame (`ha-card`) also needs `height: 100%` in its card-mod, for example `ha-card { height: 100%; }`. |
 
 ### Panels
@@ -66,6 +67,7 @@ Put the card in its own section. Give it height with the layout options (`grid_o
 | `priority` | `0` | The higher number wins when several panels want to be shown. |
 | `hold` | `0` | Seconds the panel stays after its trigger clears. |
 | `timeout` | `0` | Seconds before a panel shown by a command closes by itself. `0` keeps it until it is closed. |
+| `style` | none | CSS for this panel only. It replaces `panel_style`. `none` (or an empty string) gives this panel no style. |
 
 ### Triggers
 
@@ -123,6 +125,31 @@ The order of `panels` sets the direction. Showing a panel further down the list 
 1. A panel shown by a command, and any panel whose trigger is on (or still held), compete by `priority`. The highest wins. A command's panel wins a tie.
 2. Give a panel the `priority` it deserves: a doorbell high, a remote that you tap yourself lower, so the doorbell takes over from it.
 3. When none of them is left, the default panel is shown.
+
+## Panel style
+
+`panel_style` is a block of CSS, written like card-mod, that the card puts on the cards inside every panel, so a look such as a frosted background is written once:
+
+```yaml
+type: custom:pop-in-card
+panel_style: |
+  ha-card {
+    background: rgba(20, 22, 26, 0.35);
+    backdrop-filter: blur(18px);
+    border: none;
+    border-radius: 6px;
+  }
+panels:
+  - name: coffee
+    card: ...
+  - name: camera
+    style: none        # no style on this panel
+    card: ...
+```
+
+Which card gets it: the card walks the cards inside each panel and styles the outermost `ha-card` that has a background of its own. A stack has no card of its own, so each card in it is styled; a `gap-card` is skipped; a stack-in-card has a card, so it is styled once and the cards inside it are left alone. A card with a transparent background (a wrapper made transparent with card-mod, say) is passed over and the cards inside it are looked at instead.
+
+card-mod on a card still wins where it sets the same property, and both apply where they do not. For example `margin-left` from card-mod on one card works together with the shared frost. For that to hold, do not use `!important` in `panel_style`: the CSS sits in a cascade layer, and an important rule in a layer would beat card-mod. The style is only added to cards that draw their `ha-card` in a shadow root (nearly all do), and a card that rebuilds its content gets it back.
 
 ## Styling
 
