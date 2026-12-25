@@ -31,6 +31,8 @@ function piList(v) {
   return (Array.isArray(v) ? v : [v]).map(String);
 }
 
+const PI_EVENT_TIMEOUT = 30;
+
 function piNormalize(config) {
   if (!piIsObject(config)) throw new Error("Invalid configuration");
   const out = { ...config };
@@ -47,19 +49,33 @@ function piNormalize(config) {
       throw new Error(`Panel '${p.name}' needs a 'card' with a 'type'`);
     }
     const panel = { ...p };
+    let fires = false;
     if (p.trigger !== undefined) {
-      if (!piIsObject(p.trigger) || typeof p.trigger.entity !== "string" || !p.trigger.entity) {
-        throw new Error(`Panel '${p.name}': 'trigger' needs an 'entity'`);
-      }
+      const hasEntity = piIsObject(p.trigger) && typeof p.trigger.entity === "string" && p.trigger.entity;
+      const hasEvent = piIsObject(p.trigger) && typeof p.trigger.event === "string" && p.trigger.event;
+      if (!hasEntity && !hasEvent) throw new Error(`Panel '${p.name}': 'trigger' needs an 'entity' or an 'event'`);
+      if (hasEntity && hasEvent) throw new Error(`Panel '${p.name}': 'trigger' takes an 'entity' or an 'event', not both`);
       const t = { ...p.trigger };
-      if (t.state !== undefined) t.state = piList(t.state);
-      if (t.not_state !== undefined) t.not_state = piList(t.not_state);
-      if (t.state === undefined && t.not_state === undefined) t.state = ["on"];
+      if (hasEvent) {
+        if (t.data !== undefined && !piIsObject(t.data)) throw new Error(`Panel '${p.name}': 'trigger.data' must be a mapping`);
+        fires = true;
+      } else {
+        if (t.state !== undefined) t.state = piList(t.state);
+        if (t.not_state !== undefined) t.not_state = piList(t.not_state);
+        if (t.state === undefined && t.not_state === undefined) {
+          /* An event entity changes state on every event: any real state counts. */
+          if (t.entity.startsWith("event.")) {
+            t.not_state = [];
+            fires = true;
+          } else t.state = ["on"];
+        }
+      }
       panel.trigger = t;
     }
     panel.priority = Number(p.priority) || 0;
     panel.hold = Math.max(0, Number(p.hold) || 0);
-    panel.timeout = Math.max(0, Number(p.timeout) || 0);
+    /* An event, or an event entity, has no "off", so it always needs a timeout (default 30 seconds). */
+    panel.timeout = Math.max(0, Number(p.timeout) || (fires ? PI_EVENT_TIMEOUT : 0));
     panel.preload = p.preload === true;
     return panel;
   });
@@ -264,9 +280,17 @@ class PopInCard extends HTMLElement {
     this._dismissed = new Set();
     this._held = new Map();
     this._active = new Map();
+    this._since = new Map();
+    this._eventUnsubs = null;
     this._timers = new Set();
     this._z = 1;
     this._onEvent = (ev) => this._command(ev.detail || {});
+    this._onVisible = () => {
+      if (document.visibilityState === "hidden" || !this._config) return;
+      /* Back from a sleeping screen: drop what ran out meanwhile, and show only what is still current. */
+      this._updateTriggers();
+      this._evaluate();
+    };
     this._onPreview = () => {
       if (this._config && this._previewing()) this._evaluate();
     };
@@ -305,7 +329,9 @@ class PopInCard extends HTMLElement {
     window.addEventListener("pop-in-card-command", this._onEvent);
     window.addEventListener("ll-custom", this._onCustom);
     window.addEventListener("pop-in-card-preview", this._onPreview);
+    document.addEventListener("visibilitychange", this._onVisible);
     if (this._config) {
+      this._subscribeEvents();
       this._updateTriggers();
       this._evaluate();
       this._schedulePreload();
@@ -316,6 +342,8 @@ class PopInCard extends HTMLElement {
     window.removeEventListener("pop-in-card-command", this._onEvent);
     window.removeEventListener("ll-custom", this._onCustom);
     window.removeEventListener("pop-in-card-preview", this._onPreview);
+    document.removeEventListener("visibilitychange", this._onVisible);
+    this._dropEvents();
     this._clearTimers();
     for (const [name, rec] of [...this._recs]) {
       if (!rec.leaving) continue;
@@ -330,6 +358,7 @@ class PopInCard extends HTMLElement {
     this._hass = hass;
     for (const rec of this._recs.values()) if (rec.card) rec.card.hass = hass;
     if (!this._config) return;
+    this._subscribeEvents();
     this._updateTriggers();
     this._evaluate();
   }
@@ -409,6 +438,8 @@ class PopInCard extends HTMLElement {
     this._dismissed.clear();
     this._held.clear();
     this._active.clear();
+    this._since.clear();
+    this._dropEvents();
   }
 
   _clearTimers() {
@@ -441,25 +472,91 @@ class PopInCard extends HTMLElement {
     return !trigger.not_state.includes(String(st.state));
   }
 
+  /* When the trigger entity last changed (the server's clock), or null. */
+  _changedAt(entity) {
+    const st = this._hass && this._hass.states && this._hass.states[entity];
+    const t = st && st.last_changed ? Date.parse(st.last_changed) : NaN;
+    return Number.isFinite(t) ? t : null;
+  }
+
+  /* A trigger panel with a timeout shows for that long from when its trigger began, not from when this
+     card noticed. So a trigger that began while the screen slept is already over when the screen wakes. */
+  _expired(p, now) {
+    if (!(p.timeout > 0)) return false;
+    const since = this._since.get(p.name);
+    return since !== undefined && now >= since + p.timeout * 1000;
+  }
+
   _updateTriggers() {
     if (!this._hass) return;
     const now = Date.now();
     for (const p of this._config.panels) {
-      if (!p.trigger) continue;
+      if (!p.trigger || p.trigger.event) continue;
       const m = this._matches(p.trigger);
       const was = this._active.get(p.name) || false;
+      const changed = this._changedAt(p.trigger.entity);
+      if (m && was) {
+        /* Still matching, but the entity changed again (an event entity, or one state to another in the list): a new start. */
+        if (changed !== null && changed !== this._since.get(p.name)) this._begin(p, changed, now, true);
+        continue;
+      }
       if (m === was) continue;
       this._active.set(p.name, m);
       if (m) {
-        this._held.delete(p.name);
+        this._begin(p, changed === null ? now : changed, now, false);
       } else {
         const wasDismissed = this._dismissed.delete(p.name);
-        if (!wasDismissed && p.hold > 0) {
-          this._held.set(p.name, now + p.hold * 1000);
-          this._later(p.hold * 1000 + 20, () => this._evaluate());
+        const ran = this._expired(p, now);
+        this._since.delete(p.name);
+        if (!wasDismissed && !ran && p.hold > 0) {
+          /* Hold counts from when the trigger cleared, so one that cleared while the screen slept is over. */
+          const until = (changed === null ? now : changed) + p.hold * 1000;
+          if (until > now) {
+            this._held.set(p.name, until);
+            this._later(until - now + 20, () => this._evaluate());
+          }
         }
       }
     }
+  }
+
+  _begin(p, since, now, again) {
+    this._since.set(p.name, since);
+    this._held.delete(p.name);
+    if (again) this._dismissed.delete(p.name);
+    if (p.timeout > 0) {
+      const left = since + p.timeout * 1000 - now;
+      if (left > 0) this._later(left + 20, () => this._evaluate());
+    }
+  }
+
+  /* ----- events ----- */
+
+  _dropEvents() {
+    for (const u of this._eventUnsubs || []) Promise.resolve(u).then((f) => typeof f === "function" && f()).catch(() => {});
+    this._eventUnsubs = null;
+  }
+
+  _subscribeEvents() {
+    const conn = this._hass && this._hass.connection;
+    if (!this._config || this._eventUnsubs || !conn || !conn.subscribeEvents || !this.isConnected) return;
+    const types = [...new Set(this._config.panels.filter((p) => p.trigger && p.trigger.event).map((p) => p.trigger.event))];
+    if (!types.length) return;
+    this._eventUnsubs = types.map((type) => conn.subscribeEvents((ev) => this._onHaEvent(type, ev), type));
+  }
+
+  _onHaEvent(type, ev) {
+    if (!this._config) return;
+    const data = (ev && ev.data) || {};
+    const now = Date.now();
+    for (const p of this._config.panels) {
+      const t = p.trigger;
+      if (!t || t.event !== type) continue;
+      if (t.data && !Object.entries(t.data).every(([k, v]) => JSON.stringify(data[k]) === JSON.stringify(v))) continue;
+      this._active.set(p.name, true);
+      this._begin(p, now, now, true);
+    }
+    this._evaluate();
   }
 
   _desired() {
@@ -475,7 +572,8 @@ class PopInCard extends HTMLElement {
     if (this._manual) consider(this._manual, true);
     for (const p of this._config.panels) {
       if (!p.trigger || this._dismissed.has(p.name)) continue;
-      if (this._active.get(p.name) || (this._held.get(p.name) || 0) > now) consider(p.name, false);
+      const live = this._active.get(p.name) && !this._expired(p, now);
+      if (live || (this._held.get(p.name) || 0) > now) consider(p.name, false);
     }
     return best ? best.name : this._config.default || null;
   }
@@ -771,6 +869,7 @@ const PI_HELPERS = {
 const PI_PANEL_LABELS = {
   name: "Name",
   trigger_entity: "Trigger entity",
+  trigger_event: "Trigger event",
   trigger_state: "Show while the state is",
   trigger_not_state: "Show while the state is not",
   style: "CSS",
@@ -783,11 +882,12 @@ const PI_PANEL_LABELS = {
 const PI_PANEL_HELPERS = {
   name: "What a command or the default panel calls this panel. Must be unique.",
   trigger_entity: "Optional. The panel shows itself while this entity matches.",
+  trigger_event: "Optional, instead of an entity. The panel shows when this Home Assistant event fires, for the time set in Close after (30 seconds if empty). An event that fires while the screen sleeps is missed.",
   trigger_state: "One state or several, separated by commas. Empty means on.",
   trigger_not_state: "One state or several, separated by commas. Use this instead of a state to match everything else.",
   priority: "The highest priority wins when several panels want to show. A command wins a tie.",
   hold: "Seconds the panel stays after its trigger clears.",
-  timeout: "Close a panel that a command opened after this many seconds. 0 keeps it open.",
+  timeout: "Close the panel after this many seconds. A command counts from when it opened the panel; a trigger from when its entity changed, so one that started while the screen slept is not shown when it wakes; an event from the event. 0 keeps it open.",
   preload: "Build this panel when the card loads and keep it, so it appears at once. Its data stays live while hidden. Not for cameras.",
   style: "Leave empty to use the card's panel style. Write none for no style on this panel, or your own CSS to replace it.",
 };
@@ -918,6 +1018,7 @@ class PopInCardEditor extends HTMLElement {
         icon: "mdi:flash-outline",
         schema: [
           { name: "trigger_entity", selector: { entity: {} } },
+          { name: "trigger_event", selector: { text: {} } },
           { name: "trigger_state", selector: { text: {} } },
           { name: "trigger_not_state", selector: { text: {} } },
           { name: "priority", selector: { number: { mode: "box" } } },
@@ -1045,7 +1146,8 @@ class PopInCardEditor extends HTMLElement {
       name: panel.name || "",
       style: typeof panel.style === "string" ? panel.style : "",
       trigger_entity: t ? t.entity || "" : "",
-      trigger_state: t ? (t.state === undefined && t.not_state === undefined ? "on" : list(t.state)) : "",
+      trigger_event: t ? t.event || "" : "",
+      trigger_state: t && !t.event ? (t.state === undefined && t.not_state === undefined ? "on" : list(t.state)) : "",
       trigger_not_state: t ? list(t.not_state) : "",
       priority: panel.priority === undefined ? 0 : panel.priority,
       hold: panel.hold === undefined ? 0 : panel.hold,
@@ -1279,6 +1381,10 @@ class PopInCardEditor extends HTMLElement {
       if (state !== undefined && !(state === "on" && notState === undefined)) trigger.state = state;
       if (notState !== undefined) trigger.not_state = notState;
       out.trigger = trigger;
+    } else if (typeof value.trigger_event === "string" && value.trigger_event.trim()) {
+      const event = value.trigger_event.trim();
+      const old = current.trigger;
+      out.trigger = { event, ...(old && old.event === event && old.data ? { data: old.data } : {}) };
     }
     for (const [k, v] of Object.entries(rest)) {
       if (!["name", "priority", "hold", "timeout", "trigger", "style", "preload"].includes(k)) out[k] = v;

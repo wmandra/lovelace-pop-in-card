@@ -66,7 +66,7 @@ Put the card in its own section. Give it height with the layout options (`grid_o
 | `trigger` | none | Shows the panel while an entity matches (below). |
 | `priority` | `0` | The higher number wins when several panels want to be shown. |
 | `hold` | `0` | Seconds the panel stays after its trigger clears. |
-| `timeout` | `0` | Seconds before a panel shown by a command closes by itself. `0` keeps it until it is closed. |
+| `timeout` | `0` | Seconds before the panel closes by itself. A panel shown by a command counts from when it opened; a panel shown by a trigger counts from when its trigger entity last changed (so a trigger that started while the screen slept is not shown when it wakes); a panel shown by an event counts from the event. `0` keeps it until it is closed or its trigger clears. Panels triggered by an event or an event entity default to 30. |
 | `preload` | `false` | Build this panel shortly after the card loads and keep it, hidden, so it appears at once (good for maps and graphs that take a while to draw). Its data stays live while hidden. Do not use it on camera panels: the stream would keep running. Ignored on the default panel and in the editor preview. |
 | `style` | none | CSS for this panel only. It replaces `panel_style`. `none` (or an empty string) gives this panel no style. |
 
@@ -82,10 +82,28 @@ trigger:
 - `not_state` matches any state that is not in the list (and is not `unavailable` or `unknown`).
 - A panel shown by its trigger closes when the trigger clears, after its `hold`.
 - Closing it with the close button keeps it closed until the trigger clears and fires again.
+- With a `timeout`, a panel shown by its trigger closes after that many seconds even if the trigger is still on, and stays closed until the trigger clears and fires again. A panel that timed out does not start its `hold` when the trigger clears.
+- `timeout` and `hold` count from the trigger entity's `last_changed`, so they stay correct when the page was asleep. They use the tablet's clock against the server's, so keep both clocks right (unverified: I have not tested with a skewed clock).
+
+### Events and event entities
+
+```yaml
+trigger:
+  event: doorbell_pressed     # a Home Assistant event type
+  data:                       # optional: every key must match
+    room: front
+timeout: 20                   # default 30
+```
+
+- The panel shows when the event fires and closes after `timeout` seconds. A new event shows it again.
+- The card only hears events while its page is connected. An event that fires while the tablet's screen is off is missed, and is never shown late. For a tablet, a sensor with a short pulse (a template sensor with `auto_off`) or an `event.*` entity is the more reliable trigger.
+- An `event.*` entity works as a trigger with just `entity: event.front_door_ring`. Every new event counts as a new start, and an old one is not shown when the screen wakes. `timeout` defaults to 30.
+- The page also re-checks when it becomes visible again, so a panel whose time ran out while the screen was off is gone at once.
+- The card does not wake the screen. Use an automation for that (for example a Companion app `command_screen_on` notification), or leave the screen asleep.
 
 ## Visual editor
 
-The editor has Id and Default panel at the top, then two collapsible groups: Appearance (show close, fill height) and Behavior (slide in from, slide time). Under Panels there is one tab per panel, named after the panel, each with its own visual card editor. Under the card editor, a panel has its name and, in a collapsible group, its trigger entity, the states it shows for, priority, hold and timeout, and a Loading group with the preload switch. The toolbar above the card editor switches to the code editor and moves, copies, cuts or deletes the panel. Panels follow the order of the tabs, which sets the slide direction. If Home Assistant's card editor is not available, the panels are one YAML list.
+The editor has Id and Default panel at the top, then two collapsible groups: Appearance (show close, fill height) and Behavior (slide in from, slide time). Under Panels there is one tab per panel, named after the panel, each with its own visual card editor. Under the card editor, a panel has its name and, in a collapsible group, its trigger entity or event, the states it shows for, priority, hold and timeout, and a Loading group with the preload switch. The toolbar above the card editor switches to the code editor and moves, copies, cuts or deletes the panel. Panels follow the order of the tabs, which sets the slide direction. If Home Assistant's card editor is not available, the panels are one YAML list.
 
 The preview in the editor dialog shows the panel of the tab you are on and follows tab changes, even when the card has no default panel. Cards on a dashboard are not affected.
 

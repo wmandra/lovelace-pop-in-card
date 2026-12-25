@@ -715,6 +715,127 @@ def run():
         )
         check("the editor shows and saves the preload switch (omitted when off)", r["a"] is True and r["schema"] and r["b"] is False and r["set"] is True and r["cleared"] is False, r)
 
+        # 22. trigger timeout, stale triggers, events
+        def ago(entity, value, ms):
+            js("([e, v, m]) => window.setStateAgo(e, v, m)", [entity, value, ms])
+
+        def clean():
+            js("() => { window.states['binary_sensor.bell'] = {state: 'off', attributes: {}}; window.states['event.ring'] = {state: 'unknown', attributes: {}}; }")
+
+        tt = [
+            {"name": "base", "card": {"type": "stub", "label": "base"}},
+            {"name": "bell", "timeout": 0.5, "hold": 5, "card": {"type": "stub", "label": "bell"}, "trigger": {"entity": "binary_sensor.bell"}},
+        ]
+        make({"panels": tt, "default": "base"})
+        state("binary_sensor.bell", "off")
+        wait()
+        state("binary_sensor.bell", "on")
+        check("timeout: a trigger panel shows", names() == ["base", "bell"], names())
+        wait(700)
+        check("timeout: it hides after the timeout while the trigger stays on", names() == ["base"], names())
+        wait(400)
+        check("timeout: it stays hidden", names() == ["base"], names())
+        state("binary_sensor.bell", "off")
+        wait(300)
+        check("timeout: clearing the trigger afterwards does not start the hold", names() == ["base"], names())
+        state("binary_sensor.bell", "on")
+        check("timeout: it shows again the next time the trigger turns on", names() == ["base", "bell"], names())
+        # stale on wake
+        clean()
+        make({"panels": tt, "default": "base"})
+        ago("binary_sensor.bell", "on", 20000)
+        check("stale: a trigger that began long ago is not shown (the screen was asleep)", names() == ["base"], names())
+        clean()
+        make({"panels": tt, "default": "base"})
+        ago("binary_sensor.bell", "on", 200)
+        check("stale: a recent trigger is shown", names() == ["base", "bell"], names())
+        wait(500)
+        check("stale: and runs out when its time from the start is up", names() == ["base"], names())
+        # a hold that ended while asleep
+        hh = [
+            {"name": "base", "card": {"type": "stub", "label": "base"}},
+            {"name": "bell", "hold": 30, "card": {"type": "stub", "label": "bell"}, "trigger": {"entity": "binary_sensor.bell"}},
+        ]
+        clean()
+        make({"panels": hh, "default": "base"})
+        ago("binary_sensor.bell", "on", 100)
+        check("hold: shown while on", names() == ["base", "bell"], names())
+        ago("binary_sensor.bell", "off", 60000)
+        wait(300)
+        check("hold: a trigger that cleared long ago (while asleep) leaves no hold", names() == ["base"], names())
+        ago("binary_sensor.bell", "on", 100)
+        ago("binary_sensor.bell", "off", 100)
+        check("hold: a trigger that just cleared still holds", names() == ["base", "bell"], names())
+        # event entity
+        js("() => { window.states['event.ring'] = {state: 'unknown', attributes: {}}; }")
+        ev = [
+            {"name": "base", "card": {"type": "stub", "label": "base"}},
+            {"name": "ring", "timeout": 0.5, "card": {"type": "stub", "label": "ring"}, "trigger": {"entity": "event.ring"}},
+        ]
+        make({"panels": ev, "default": "base"})
+        check("event entity: unknown shows nothing", names() == ["base"], names())
+        ago("event.ring", "2026-12-25T15:00:00.000+00:00", 100)
+        check("event entity: a recent event shows the panel", names() == ["base", "ring"], names())
+        wait(600)
+        check("event entity: it hides after the timeout", names() == ["base"], names())
+        ago("event.ring", "2026-12-25T15:00:09.000+00:00", 50)
+        check("event entity: the next event shows it again", names() == ["base", "ring"], names())
+        clean()
+        make({"panels": ev, "default": "base"})
+        ago("event.ring", "2026-12-25T14:00:00.000+00:00", 600000)
+        check("event entity: an old event is not shown on wake", names() == ["base"], names())
+        check("event entity: the timeout defaults to 30 seconds", js("(() => { const c = document.createElement('pop-in-card'); c.setConfig({panels: [{name: 'a', card: {type: 'x'}, trigger: {entity: 'event.x'}}]}); return c._config.panels[0].timeout; })()") == 30)
+        # HA events
+        he = [
+            {"name": "base", "card": {"type": "stub", "label": "base"}},
+            {"name": "bell", "timeout": 0.5, "card": {"type": "stub", "label": "bell"}, "trigger": {"event": "doorbell", "data": {"room": "front"}}},
+        ]
+        js("() => { window.evSubs.length = 0; }")
+        make({"panels": he, "default": "base"})
+        check("events: the card subscribes once per event type", js("window.evSubs.length") == 1 and js("window.evSubs[0].type") == "doorbell", js("window.evSubs.map(s => s.type)"))
+        js("() => window.fireEvent('doorbell', {room: 'back'})")
+        check("events: data that does not match is ignored", names() == ["base"], names())
+        js("() => window.fireEvent('doorbell', {room: 'front', extra: 1})")
+        check("events: a matching event shows the panel", names() == ["base", "bell"], names())
+        wait(650)
+        check("events: it hides after the timeout", names() == ["base"], names())
+        js("() => window.fireEvent('doorbell', {room: 'front'})")
+        check("events: the next event shows it again", names() == ["base", "bell"], names())
+        js("() => { document.getElementById('host').innerHTML = ''; }")
+        wait(60)
+        check("events: removing the card unsubscribes", all(s["unsubbed"] for s in js("window.evSubs")), js("window.evSubs.map(s => s.unsubbed)"))
+        check("events: the timeout defaults to 30 seconds", js("(() => { const c = document.createElement('pop-in-card'); c.setConfig({panels: [{name: 'a', card: {type: 'x'}, trigger: {event: 'x'}}]}); return c._config.panels[0].timeout; })()") == 30)
+        check("a trigger cannot have both an entity and an event", err({"panels": [{"name": "a", "card": {"type": "x"}, "trigger": {"entity": "a.b", "event": "x"}}]}) != "")
+        check("a trigger with neither is rejected", err({"panels": [{"name": "a", "card": {"type": "x"}, "trigger": {"state": "on"}}]}) != "")
+
+        # 23. editor: event trigger
+        r = js(
+            """() => {
+              const ed = document.createElement('pop-in-card-editor');
+              document.body.appendChild(ed);
+              const events = [];
+              ed.addEventListener('config-changed', e => events.push(e.detail.config));
+              ed.setConfig({panels: [{name: 'a', timeout: 20, trigger: {event: 'doorbell', data: {room: 'front'}}, card: {type: 'x'}}]});
+              const pf = () => ed.shadowRoot.querySelector('.panelform');
+              const out = {};
+              out.fields = JSON.parse(JSON.stringify(pf().schema)).find(g => g.title === 'Trigger and timing').schema.map(s => s.name);
+              out.data = {event: pf().data.trigger_event, state: pf().data.trigger_state};
+              pf().dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...pf().data, priority: 3}}}));
+              out.kept = events[events.length - 1].panels[0].trigger;
+              pf().dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...pf().data, trigger_event: 'other'}}}));
+              out.changed = events[events.length - 1].panels[0].trigger;
+              pf().dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...pf().data, trigger_event: '', trigger_entity: 'binary_sensor.x'}}}));
+              out.entity = events[events.length - 1].panels[0].trigger;
+              ed.remove();
+              return out;
+            }"""
+        )
+        check("editor: the trigger group has an event field", "trigger_event" in r["fields"], r["fields"])
+        check("editor: an event trigger shows its event and no state", r["data"] == {"event": "doorbell", "state": ""}, r["data"])
+        check("editor: editing another field keeps the event and its data", r["kept"] == {"event": "doorbell", "data": {"room": "front"}}, r["kept"])
+        check("editor: a new event drops the old data", r["changed"] == {"event": "other"}, r["changed"])
+        check("editor: an entity wins over an event", r["entity"] == {"entity": "binary_sensor.x"}, r["entity"])
+
         browser.close()
     server.shutdown()
     print()

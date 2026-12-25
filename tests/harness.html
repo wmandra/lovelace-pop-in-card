@@ -25,7 +25,25 @@
     "binary_sensor.bell": { state: "off", attributes: {} },
     "sensor.mode": { state: "home", attributes: {} },
   };
-  window.makeHass = () => ({ states: window.states });
+  window.evSubs = [];
+  window.connection = {
+    subscribeEvents: (cb, type) => {
+      const rec = { cb, type, unsubbed: false };
+      window.evSubs.push(rec);
+      return Promise.resolve(() => { rec.unsubbed = true; });
+    },
+  };
+  window.makeHass = () => ({ states: window.states, connection: window.connection });
+  /* A state that changed `ago` milliseconds ago (as the server stamps it). */
+  window.setStateAgo = async (id, state, ago) => {
+    window.states[id] = { state, attributes: {}, last_changed: new Date(Date.now() - ago).toISOString() };
+    document.querySelector("pop-in-card").hass = makeHass();
+    await new Promise((r) => setTimeout(r, 90));
+  };
+  window.fireEvent = async (type, data) => {
+    window.evSubs.filter((s) => s.type === type && !s.unsubbed).forEach((s) => s.cb({ event_type: type, data: data || {} }));
+    await new Promise((r) => setTimeout(r, 90));
+  };
   window.makeCard = async (config) => {
     const host = document.getElementById("host");
     host.innerHTML = "";
