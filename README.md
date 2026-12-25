@@ -147,7 +147,7 @@ panels:
 
 A panel's own `style` (also only properties) replaces `panel_style` for that panel; `none` or an empty string gives it no style.
 
-Which card gets it: the card walks the cards inside each panel and styles the outermost `ha-card` that has a background of its own. A stack has no card of its own, so each card in it is styled; a `gap-card` is skipped; a stack-in-card has a card, so it is styled once and the cards inside it are left alone. A card with a transparent background (a wrapper made transparent with card-mod, say) is passed over and the cards inside it are looked at instead.
+Which card gets it: the card walks the cards inside each panel and styles the outermost `ha-card` that has a background of its own. A stack has no card of its own, so each card in it is styled; a `gap-card` is skipped; a stack-in-card has a card, so it is styled once and the cards inside it are left alone. A card with a transparent background (a wrapper made transparent with card-mod, say) is passed over and the cards inside it are looked at instead. If no card in the panel has a background (a graph card that paints nothing, say), the outermost card is styled anyway, and if the card's own stylesheet sets the same properties the style is applied over it.
 
 card-mod on a card still wins where it sets the same property, and both apply where they do not. For example `margin-left` from card-mod on one card works together with the shared frost. For that to hold, do not use `!important` in `panel_style`: the CSS sits in a cascade layer, and an important rule in a layer would beat card-mod. The style is only added to cards that draw their `ha-card` in a shadow root (nearly all do), and a card that rebuilds its content gets it back.
 

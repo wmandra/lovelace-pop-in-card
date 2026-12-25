@@ -465,6 +465,16 @@ def run():
                 setConfig(c) { this.c = c; }
                 connectedCallback() { if (!this.shadowRoot) this.attachShadow({ mode: 'open' }).innerHTML = '<ha-card>leaf</ha-card>'; }
               });
+              // a leaf whose own stylesheet makes its ha-card transparent (like a graph card)
+              customElements.define('t-clear', class extends HTMLElement {
+                setConfig(c) { this.c = c; }
+                connectedCallback() { if (!this.shadowRoot) this.attachShadow({ mode: 'open' }).innerHTML = '<style>ha-card{background:none}</style><ha-card>clear</ha-card>'; }
+              });
+              // a leaf whose ha-card is transparent only because nothing paints it
+              customElements.define('t-bare', class extends HTMLElement {
+                setConfig(c) { this.c = c; }
+                connectedCallback() { if (!this.shadowRoot) this.attachShadow({ mode: 'open' }).innerHTML = '<ha-card style="--x:1">bare</ha-card>'; }
+              });
               // like a vertical-stack: no ha-card of its own, creates its children
               customElements.define('t-stack', class extends HTMLElement {
                 setConfig(c) { this.c = c; }
@@ -504,6 +514,7 @@ def run():
             {"name": "media", "card": {"type": "x", "tag": "t-stack", "cards": [{"tag": "t-stackin", "cards": [{"tag": "t-leaf"}, {"tag": "t-leaf"}]}]}},
             {"name": "late", "card": {"type": "x", "tag": "t-stack", "late": True, "cards": [{"tag": "t-leaf"}]}},
             {"name": "wrapped", "card": {"type": "x", "tag": "t-stackin", "transparent": True, "cards": [{"tag": "t-leaf"}]}},
+            {"name": "clear", "card": {"type": "x", "tag": "t-stack", "cards": [{"tag": "gap-card"}, {"tag": "t-clear"}]}},
             {"name": "off", "style": "none", "card": {"type": "x", "tag": "t-leaf"}},
             {"name": "own", "style": "border-radius: 20px;", "card": {"type": "x", "tag": "t-leaf"}},
             {"name": "strong", "style": "background: rgb(0, 0, 200);", "card": {"type": "x", "tag": "t-leaf"}},
@@ -541,6 +552,9 @@ def run():
         r = js(probe, "wrapped")
         check("a transparent wrapper is passed through and the card inside gets the style",
               len(r) == 2 and r[0]["bg"] != FR and r[1]["bg"] == FR, r)
+        r = js(probe, "clear")
+        check("a card that paints nothing and sets its own background: the style still wins (not the gap card)",
+              [x["owner"] for x in r] == ["gap-card", "t-clear"] and r[0]["bg"] != FR and r[1]["bg"] == FR and r[1]["marked"], r)
         r = js(probe, "off")
         check("a panel with style none gets nothing", len(r) == 1 and r[0]["bg"] != FR and not r[0]["marked"], r)
         r = js(probe, "own")

@@ -128,6 +128,7 @@ class PiPanelStyler {
     this._layer = typeof CSSLayerBlockRule !== "undefined";
     this._observers = new Map();
     this._styled = new Set();
+    this._strong = new Set();
     this._timers = [];
     this._frame = 0;
     this._dead = false;
@@ -170,7 +171,17 @@ class PiPanelStyler {
   scan() {
     if (this._dead) return;
     this._count = 0;
+    this._found = 0;
+    this._force = false;
     this._visit(this._card);
+    // No card had a visible background (a graph card that paints nothing): style the
+    // outermost real card instead.
+    if (!this._found) {
+      this._count = 0;
+      this._force = true;
+      this._visit(this._card);
+      this._force = false;
+    }
     // A card that rebuilt its shadow root has lost the style: put it back.
     for (const root of this._styled) {
       if (root.isConnected !== false && !root.querySelector(`style[${PI_STYLE_ATTR}]`)) this._inject(root);
@@ -191,7 +202,14 @@ class PiPanelStyler {
       el.setAttribute(PI_STYLE_ATTR, "");
       root.insertBefore(el, root.firstChild);
     }
-    const text = this._layer ? `@layer pop-in-panel {\n${this._css}\n}` : this._css;
+    // A card whose own stylesheet sets what we set wins over a layered rule; for such a card
+    // (checked in _visit) the style goes in unlayered with a selector that is a bit stronger.
+    const strong = this._strong.has(root);
+    const text = strong
+      ? this._css.replace(/^ha-card\b/, `ha-card[${PI_STYLE_ATTR}]`)
+      : this._layer
+        ? `@layer pop-in-panel {\n${this._css}\n}`
+        : this._css;
     if (el.textContent !== text) el.textContent = text;
     this._styled.add(root);
   }
@@ -205,10 +223,16 @@ class PiPanelStyler {
     if (el.nodeType !== 1 || PI_STYLE_SKIP.has(el.localName)) return;
     if (el.localName === "ha-card") {
       const root = el.getRootNode();
-      if (el.hasAttribute(PI_STYLE_ATTR) || piHasBackground(el)) {
+      if (el.hasAttribute(PI_STYLE_ATTR) || this._force || piHasBackground(el)) {
         if (root instanceof ShadowRoot) {
+          this._found++;
           el.setAttribute(PI_STYLE_ATTR, "");
           this._inject(root);
+          // The card's own rules beat ours: say so and go stronger.
+          if (this._force && /background/.test(this._css) && !this._strong.has(root) && !piHasBackground(el)) {
+            this._strong.add(root);
+            this._inject(root);
+          }
         }
         return;
       }
