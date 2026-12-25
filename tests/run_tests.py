@@ -408,6 +408,40 @@ def run():
         check("copy uses the dashboard clipboard", r["clip"] == '{"type":"c"}', r["clip"])
         check("deleting the default panel clears the default", r["afterDelete"]["names"] == ["a", "panel3"] and r["afterDelete"]["default"] is None, r["afterDelete"])
 
+
+        # 14. editor preview follows the selected tab
+        make({"panels": PANELS})
+        names_dash = js(f"[...{sr}.querySelectorAll('.panel')].map(p => p.dataset.panel)")
+        check("a dashboard card with no default shows nothing", names_dash == [], names_dash)
+        r = js(
+            """async () => {
+              const card = document.querySelector('pop-in-card');
+              const shown = () => [...card.shadowRoot.querySelectorAll('.panel:not(.off)')].map(p => p.dataset.panel);
+              const out = {};
+              window.__piPreviewPanel = 'camera';
+              window.dispatchEvent(new CustomEvent('pop-in-card-preview'));
+              await new Promise(r => setTimeout(r, 400));
+              out.notPreview = shown();
+              card.preview = true;
+              window.dispatchEvent(new CustomEvent('pop-in-card-preview'));
+              await new Promise(r => setTimeout(r, 400));
+              out.camera = shown();
+              window.__piPreviewPanel = 'remote';
+              window.dispatchEvent(new CustomEvent('pop-in-card-preview'));
+              await new Promise(r => setTimeout(r, 400));
+              out.remote = shown();
+              window.__piPreviewPanel = 'gone';
+              window.dispatchEvent(new CustomEvent('pop-in-card-preview'));
+              await new Promise(r => setTimeout(r, 400));
+              out.fallback = shown();
+              return out;
+            }"""
+        )
+        check("a card that is not a preview ignores the editor's tab", r["notPreview"] == [], r["notPreview"])
+        check("a preview card shows the selected tab's panel", r["camera"] == ["camera"], r["camera"])
+        check("a preview card follows tab changes", r["remote"] == ["remote"], r["remote"])
+        check("a preview card falls back to the first panel", r["fallback"] == ["climate"], r["fallback"])
+
         browser.close()
     server.shutdown()
     print()

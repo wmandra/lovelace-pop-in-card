@@ -95,6 +95,9 @@ class PopInCard extends HTMLElement {
     this._timers = new Set();
     this._z = 1;
     this._onEvent = (ev) => this._command(ev.detail || {});
+    this._onPreview = () => {
+      if (this._config && this._previewing()) this._evaluate();
+    };
     this._onCustom = (ev) => {
       const d = ev.detail;
       if (d && piIsObject(d.pop_in)) this._command(d.pop_in);
@@ -128,6 +131,7 @@ class PopInCard extends HTMLElement {
   connectedCallback() {
     window.addEventListener("pop-in-card-command", this._onEvent);
     window.addEventListener("ll-custom", this._onCustom);
+    window.addEventListener("pop-in-card-preview", this._onPreview);
     if (this._config) {
       this._updateTriggers();
       this._evaluate();
@@ -137,6 +141,7 @@ class PopInCard extends HTMLElement {
   disconnectedCallback() {
     window.removeEventListener("pop-in-card-command", this._onEvent);
     window.removeEventListener("ll-custom", this._onCustom);
+    window.removeEventListener("pop-in-card-preview", this._onPreview);
     this._clearTimers();
     for (const [name, rec] of [...this._recs]) {
       if (!rec.leaving) continue;
@@ -279,6 +284,7 @@ class PopInCard extends HTMLElement {
   }
 
   _desired() {
+    if (this._previewing()) return this._previewPanel();
     const now = Date.now();
     let best = null;
     const consider = (name, manual) => {
@@ -293,6 +299,22 @@ class PopInCard extends HTMLElement {
       if (this._active.get(p.name) || (this._held.get(p.name) || 0) > now) consider(p.name, false);
     }
     return best ? best.name : this._config.default || null;
+  }
+
+  // True when this card is the live preview in the card editor dialog. Only
+  // then does it follow the editor's selected tab; on a dashboard it never does.
+  _previewing() {
+    if (this.preview === true || this.hasAttribute("preview")) return true;
+    for (let n = this; n; n = n.parentNode || n.host) {
+      const t = n.localName;
+      if (t === "hui-dialog-edit-card" || t === "hui-card-preview" || (t === "hui-card" && n.preview === true)) return true;
+    }
+    return false;
+  }
+
+  _previewPanel() {
+    const names = this._config.panels.map((p) => p.name);
+    return names.includes(window.__piPreviewPanel) ? window.__piPreviewPanel : names[0] || null;
   }
 
   _evaluate() {
@@ -767,6 +789,10 @@ class PopInCardEditor extends HTMLElement {
     if (this._selected > panels.length) this._selected = panels.length;
     if (this._selected < 0) this._selected = 0;
     const sel = this._selected;
+    // Tell the preview card which panel to show.
+    const chosen = panels[sel];
+    window.__piPreviewPanel = chosen ? chosen.name : undefined;
+    window.dispatchEvent(new CustomEvent("pop-in-card-preview"));
     const adding = sel >= panels.length;
 
     this._tabsEl.innerHTML = "";
