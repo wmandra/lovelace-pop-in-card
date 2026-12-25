@@ -498,15 +498,15 @@ def run():
               });
             }"""
         )
-        FROST = "ha-card { background: rgba(20, 22, 26, 0.35); border-radius: 6px; }"
+        FROST = "background: rgba(20, 22, 26, 0.35); border-radius: 6px;"
         panels = [
             {"name": "coffee", "card": {"type": "x", "tag": "t-stack", "cards": [{"tag": "gap-card"}, {"tag": "t-leaf"}]}},
             {"name": "media", "card": {"type": "x", "tag": "t-stack", "cards": [{"tag": "t-stackin", "cards": [{"tag": "t-leaf"}, {"tag": "t-leaf"}]}]}},
             {"name": "late", "card": {"type": "x", "tag": "t-stack", "late": True, "cards": [{"tag": "t-leaf"}]}},
             {"name": "wrapped", "card": {"type": "x", "tag": "t-stackin", "transparent": True, "cards": [{"tag": "t-leaf"}]}},
             {"name": "off", "style": "none", "card": {"type": "x", "tag": "t-leaf"}},
-            {"name": "own", "style": "ha-card { border-radius: 20px; }", "card": {"type": "x", "tag": "t-leaf"}},
-            {"name": "strong", "style": "ha-card:not(.zz) { background: rgb(0, 0, 200); }", "card": {"type": "x", "tag": "t-leaf"}},
+            {"name": "own", "style": "border-radius: 20px;", "card": {"type": "x", "tag": "t-leaf"}},
+            {"name": "strong", "style": "background: rgb(0, 0, 200);", "card": {"type": "x", "tag": "t-leaf"}},
         ]
         probe = """async (name) => {
           await window.cmd({ show: name });
@@ -575,7 +575,7 @@ def run():
               return { before, after: getComputedStyle(leaf.shadowRoot.querySelector('ha-card')).backgroundColor };
             }"""
         )
-        check("card_mod wins even against a more specific panel style", r["before"] == "rgb(0, 0, 200)" and r["after"] == "rgb(200, 0, 0)", r)
+        check("card_mod wins over the panel style", r["before"] == "rgb(0, 0, 200)" and r["after"] == "rgb(200, 0, 0)", r)
         # a card that rebuilds its shadow root loses the style and gets it back
         r = js(
             """async () => {
@@ -609,6 +609,14 @@ def run():
             }"""
         )
         check("rebuilding the card without a style leaves no style behind", r == 0, r)
+        def refused(cfg):
+            try:
+                js("(c) => document.createElement('pop-in-card').setConfig(c)", cfg)
+                return False
+            except Exception:
+                return True
+        check("a selector or braces in panel_style are refused", refused({"panels": panels, "panel_style": "ha-card { background: red; }"}))
+        check("a selector or braces in a panel's style are refused", refused({"panels": [{"name": "a", "style": "ha-card { color: red; }", "card": {"type": "x"}}]}))
         try:
             js("(c) => document.createElement('pop-in-card').setConfig(c)", {"panels": panels, "panel_style": 5})
             bad = False

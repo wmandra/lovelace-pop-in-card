@@ -73,14 +73,15 @@ function piNormalize(config) {
   out.slide = slide;
   out.close_button = out.close_button === undefined ? PI_DEFAULTS.close_button : !!out.close_button;
   out.fill = out.fill === undefined ? PI_DEFAULTS.fill : !!out.fill;
-  if (out.panel_style !== undefined && out.panel_style !== null && typeof out.panel_style !== "string") {
-    throw new Error("'panel_style' must be CSS text");
-  }
-  for (const p of out.panels) {
-    if (p.style !== undefined && p.style !== null && typeof p.style !== "string") {
-      throw new Error(`Panel '${p.name}': 'style' must be CSS text`);
+  const checkCss = (value, where) => {
+    if (value === undefined || value === null) return;
+    if (typeof value !== "string") throw new Error(`${where} must be CSS properties as text`);
+    if (/[{}]/.test(value)) {
+      throw new Error(`${where} is only the CSS properties (background: ...;), with no selector and no braces`);
     }
-  }
+  };
+  checkCss(out.panel_style, "'panel_style'");
+  for (const p of out.panels) checkCss(p.style, `Panel '${p.name}': 'style'`);
   return out;
 }
 
@@ -90,8 +91,8 @@ function piPanelCss(config, panel) {
   const css = own === undefined || own === null ? config.panel_style : own;
   const text = typeof css === "string" ? css.trim() : "";
   if (text === "" || text.toLowerCase() === "none") return "";
-  // Bare declarations (no selector, no braces) apply to the card, as in card-mod.
-  return text.includes("{") ? text : `ha-card {\n${text}\n}`;
+  // The style is only properties; they are put on the card.
+  return `ha-card {\n${text}\n}`;
 }
 
 /* ---------- panel style ---------- */
@@ -674,7 +675,7 @@ const PI_HELPERS = {
   fill: "Stretch each panel card to the height of the section, so every panel is the same size. The card needs to fill its own height too; see the README.",
   from: "The side a panel slides in from.",
   slide: "How long the slide takes.",
-  panel_style: "CSS added to the outermost card of every panel that has a background, for example one frosted look for all panels. Write it like card_mod: ha-card { ... }. Do not use !important, so card_mod on a card still wins. A panel can replace it with its own style.",
+  panel_style: "CSS added to the outermost card of every panel that has a background, for example one frosted look for all panels. Only the properties, for example background: red; no selector and no braces. Do not use !important, so card_mod on a card still wins. A panel can replace it with its own style.",
 };
 
 const PI_PANEL_LABELS = {

@@ -128,17 +128,15 @@ The order of `panels` sets the direction. Showing a panel further down the list 
 
 ## Panel style
 
-`panel_style` is a block of CSS, written like card-mod, that the card puts on the cards inside every panel, so a look such as a frosted background is written once:
+`panel_style` is a block of CSS properties that the card puts on the cards inside every panel, so a look such as a frosted background is written once. Write only the properties, as you would inside `ha-card { }`: no selector and no braces (a selector or braces are refused).
 
 ```yaml
 type: custom:pop-in-card
 panel_style: |
-  ha-card {
-    background: rgba(20, 22, 26, 0.35);
-    backdrop-filter: blur(18px);
-    border: none;
-    border-radius: 6px;
-  }
+  background: rgba(20, 22, 26, 0.35);
+  backdrop-filter: blur(18px);
+  border: none;
+  border-radius: 6px;
 panels:
   - name: coffee
     card: ...
@@ -147,7 +145,7 @@ panels:
     card: ...
 ```
 
-You can also write bare declarations, without `ha-card { }` around them, as card-mod allows; they apply to the card.
+A panel's own `style` (also only properties) replaces `panel_style` for that panel; `none` or an empty string gives it no style.
 
 Which card gets it: the card walks the cards inside each panel and styles the outermost `ha-card` that has a background of its own. A stack has no card of its own, so each card in it is styled; a `gap-card` is skipped; a stack-in-card has a card, so it is styled once and the cards inside it are left alone. A card with a transparent background (a wrapper made transparent with card-mod, say) is passed over and the cards inside it are looked at instead.
 
