@@ -282,6 +282,36 @@ def run():
         wait(420)
         check("a timed panel closes by itself", names() == ["d"], names())
 
+        # 9b. command_timeout: a tap closes the panel on its own timer, a trigger keeps the panel while it is on.
+        ct = [
+            {"name": "base", "card": {"type": "stub", "label": "base"}},
+            {"name": "cam", "timeout": 0, "command_timeout": 0.15, "hold": 5, "card": {"type": "stub", "label": "cam"}, "trigger": {"entity": "binary_sensor.bell"}},
+        ]
+        make({"panels": ct, "default": "base"})
+        state("binary_sensor.bell", "off")
+        wait()
+        cmd({"show": "cam"})
+        check("command_timeout: a tap shows the panel", names() == ["base", "cam"], names())
+        wait(420)
+        check("command_timeout: a tap closes it after command_timeout", names() == ["base"], names())
+        state("binary_sensor.bell", "on")
+        wait(420)
+        check("command_timeout: a trigger keeps it past command_timeout (timeout 0)", names() == ["base", "cam"], names())
+        state("binary_sensor.bell", "off")
+        # unset: timeout applies to both; 0 means no auto-close for a tap
+        make({"panels": [{"name": "a", "timeout": 0.15, "card": {"type": "stub", "label": "a"}}, {"name": "d", "card": {"type": "stub", "label": "d"}}], "default": "d"})
+        cmd({"show": "a"})
+        wait(420)
+        check("command_timeout: unset, timeout still closes a tap", names() == ["d"], names())
+        make({"panels": [{"name": "a", "timeout": 0.15, "command_timeout": 0, "card": {"type": "stub", "label": "a"}}, {"name": "d", "card": {"type": "stub", "label": "d"}}], "default": "d"})
+        cmd({"show": "a"})
+        wait(420)
+        check("command_timeout: 0 keeps a tapped panel open", names() == ["d", "a"], names())
+        make({"panels": [{"name": "a", "timeout": 0, "command_timeout": 0.15, "card": {"type": "stub", "label": "a"}}, {"name": "d", "card": {"type": "stub", "label": "d"}}], "default": "d"})
+        cmd({"show": "a"})
+        wait(420)
+        check("command_timeout: works on a panel with no trigger", names() == ["d"], names())
+
         # 10. Options.
         make({"panels": PANELS, "from": "left", "slide": 120})
         check("from sets the direction class", js(f"{sr}.querySelector('.stage').classList.contains('from-left')") is True)

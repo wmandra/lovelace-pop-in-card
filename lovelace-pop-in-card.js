@@ -137,6 +137,11 @@ function piNormalize(config) {
     panel.hold = Math.max(0, Number(p.hold) || 0);
     /* An event, or an event entity, has no "off", so it always needs a timeout (default 30 seconds). */
     panel.timeout = Math.max(0, Number(p.timeout) || (fires ? PI_EVENT_TIMEOUT : 0));
+    /* How long a panel opened by a command (a tap on a tile) stays. Without it, `timeout` applies to both. */
+    panel.commandTimeout =
+      p.command_timeout === undefined || p.command_timeout === null || p.command_timeout === ""
+        ? undefined
+        : Math.max(0, Number(p.command_timeout) || 0);
     panel.preload = p.preload === true;
     return panel;
   });
@@ -728,8 +733,9 @@ class PopInCard extends HTMLElement {
     this._held.delete(name);
     if (this._manualTimer) clearTimeout(this._manualTimer);
     this._manualTimer = null;
-    if (p.timeout > 0) {
-      this._manualTimer = this._later(p.timeout * 1000, () => {
+    const closeAfter = p.commandTimeout !== undefined ? p.commandTimeout : p.timeout;
+    if (closeAfter > 0) {
+      this._manualTimer = this._later(closeAfter * 1000, () => {
         if (this._manual === name) {
           this._manual = null;
           this._evaluate();
@@ -985,6 +991,7 @@ const PI_PANEL_LABELS = {
   priority: "Priority",
   hold: "Hold (seconds)",
   timeout: "Close after (seconds)",
+  command_timeout: "Close after a tap (seconds)",
   preload: "Build when the card loads",
 };
 
@@ -997,6 +1004,7 @@ const PI_PANEL_HELPERS = {
   priority: "The highest priority wins when several panels want to show. A command wins a tie.",
   hold: "Seconds the panel stays after its trigger clears.",
   timeout: "Close the panel after this many seconds. A command counts from when it opened the panel; a trigger from when its entity changed, so one that started while the screen slept is not shown when it wakes; an event from the event. 0 keeps it open.",
+  command_timeout: "Optional. Close the panel after this many seconds when a tap opened it (a trigger still uses Close after). Empty means Close after applies to both. 0 keeps it until it is closed.",
   preload: "Build this panel when the card loads and keep it, so it appears at once. Its data stays live while hidden. Not for cameras.",
   style: "Leave empty to use the card's panel style. Write none for no style on this panel, or your own CSS to replace it.",
 };
@@ -1133,6 +1141,7 @@ class PopInCardEditor extends HTMLElement {
           { name: "priority", selector: { number: { mode: "box" } } },
           { name: "hold", selector: { number: { min: 0, mode: "box" } } },
           { name: "timeout", selector: { number: { min: 0, mode: "box" } } },
+          { name: "command_timeout", selector: { number: { min: 0, mode: "box" } } },
         ],
       },
       {
@@ -1261,6 +1270,7 @@ class PopInCardEditor extends HTMLElement {
       priority: panel.priority === undefined ? 0 : panel.priority,
       hold: panel.hold === undefined ? 0 : panel.hold,
       timeout: panel.timeout === undefined ? 0 : panel.timeout,
+      command_timeout: panel.command_timeout === undefined ? undefined : panel.command_timeout,
       preload: panel.preload === true,
     };
   }
@@ -1481,6 +1491,8 @@ class PopInCardEditor extends HTMLElement {
     if (priority) out.priority = priority;
     if (hold) out.hold = hold;
     if (timeout) out.timeout = timeout;
+    const ct = value.command_timeout;
+    if (ct !== undefined && ct !== null && ct !== "") out.command_timeout = Number(ct) || 0;
     if (value.preload === true) out.preload = true;
     const entity = typeof value.trigger_entity === "string" ? value.trigger_entity.trim() : "";
     if (entity) {
@@ -1496,7 +1508,7 @@ class PopInCardEditor extends HTMLElement {
       out.trigger = { event, ...(old && old.event === event && old.data ? { data: old.data } : {}) };
     }
     for (const [k, v] of Object.entries(rest)) {
-      if (!["name", "priority", "hold", "timeout", "trigger", "style", "preload"].includes(k)) out[k] = v;
+      if (!["name", "priority", "hold", "timeout", "command_timeout", "trigger", "style", "preload"].includes(k)) out[k] = v;
     }
     out.card = card;
     panels[this._selected] = out;
