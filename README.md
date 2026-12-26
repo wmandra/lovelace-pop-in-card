@@ -53,6 +53,7 @@ Put the card in its own section. Give it height with the layout options (`grid_o
 | `id` | none | A name for this card. A command that carries an `id` only reaches the card with that id; a command without one reaches every pop-in card on the page. |
 | `from` | `right` | The side panels slide in from: `right`, `left`, `top` or `bottom`. |
 | `slide` | `350` | Slide time in milliseconds. |
+| `command_timeout` | `0` | Seconds before a panel that a tap opened closes by itself. `0` (the default) keeps it until it is closed or tapped again. A panel can set its own (below). Only taps: a panel a trigger opened uses the panel's `timeout`. |
 | `close_button` | `true` | Show a round close button on a panel that is not the default. |
 | `panel_style` | none | CSS put on the outermost card of every panel that paints a background (see Panel style below). |
 | `fill` | `true` | Stretch each panel's card to the full height of the section, so every panel is the same size. A card that draws its own frame (`ha-card`) also needs `height: 100%` in its card-mod, for example `ha-card { height: 100%; }`. |
@@ -85,8 +86,8 @@ conditions:
 | `trigger` | none | Shows the panel while an entity matches (below). |
 | `priority` | `0` | The higher number wins when several panels want to be shown. |
 | `hold` | `0` | Seconds the panel stays after its trigger clears. |
-| `timeout` | `0` | Seconds before the panel closes by itself. A panel shown by a command counts from when it opened; a panel shown by a trigger counts from when its trigger entity last changed (so a trigger that started while the screen slept is not shown when it wakes); a panel shown by an event counts from the event. `0` keeps it until it is closed or its trigger clears. Panels triggered by an event or an event entity default to 30. |
-| `command_timeout` | `timeout` | Seconds before a panel that a command opened (a tap on a tile) closes by itself. Use it when the trigger should keep the panel for as long as it is on (`timeout: 0`) but a tap should still close it. `0` keeps a panel that a command opened until it is closed. Not set: `timeout` applies to both. |
+| `timeout` | `0` | Seconds before a panel that a trigger or an event opened closes by itself (a tap uses `command_timeout`). A panel shown by a trigger counts from when its trigger entity last changed (so a trigger that started while the screen slept is not shown when it wakes); a panel shown by an event counts from the event. `0` keeps it until it is closed or its trigger clears. Panels triggered by an event or an event entity default to 30. |
+| `command_timeout` | the card's | Seconds before this panel closes by itself when a tap opened it, instead of the card's `command_timeout`. Use it with `timeout: 0`, so a trigger keeps the panel for as long as it is on, while a tap still closes it. |
 | `from` | the card's `from` | The side this panel slides in from (`right`, `left`, `top` or `bottom`). |
 | `conditions` | none | Screen conditions that change this panel's `from` while they hold (below). |
 | `preload` | `false` | Build this panel shortly after the card loads and keep it, hidden, so it appears at once (good for maps and graphs that take a while to draw). Its data stays live while hidden. Do not use it on camera panels: the stream would keep running. Ignored on the default panel and in the editor preview. |
@@ -147,7 +148,7 @@ timeout: 20                   # default 30
 
 ## Visual editor
 
-The editor has Id and Default panel at the top, then two collapsible groups: Appearance (show close, fill height) and Behavior (slide in from, slide time). Under Panels there is one tab per panel, named after the panel, each with its own visual card editor. Under the card editor, a panel has its name and, in a collapsible group, its trigger entity or event, the states it shows for, priority, hold and timeout, and a Loading group with the preload switch. The toolbar above the card editor switches to the code editor and moves, copies, cuts or deletes the panel. Panels follow the order of the tabs, which sets the slide direction. If Home Assistant's card editor is not available, the panels are one YAML list.
+The editor has Id and Default panel at the top, then two collapsible groups: Appearance (show close, fill height) and Behavior (slide in from, slide time, close after a tap). Under Panels there is one tab per panel, named after the panel, each with its own visual card editor. Under the card editor, a panel has its name and, in a collapsible group, its trigger entity or event, the states it shows for, priority, hold and timeout, and a Loading group with the preload switch. The toolbar above the card editor switches to the code editor and moves, copies, cuts or deletes the panel. Panels follow the order of the tabs, which sets the slide direction. If Home Assistant's card editor is not available, the panels are one YAML list.
 
 The preview in the editor dialog shows the panel of the tab you are on and follows tab changes, even when the card has no default panel. Cards on a dashboard are not affected.
 

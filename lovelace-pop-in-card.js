@@ -17,6 +17,7 @@ const PI_DEFAULTS = {
   from: "right",
   close_button: true,
   fill: true,
+  command_timeout: 0,
 };
 
 const PI_FROM = ["right", "left", "top", "bottom"];
@@ -35,7 +36,7 @@ const PI_EVENT_TIMEOUT = 30;
 
 /* `conditions`: a list of { condition: screen, min_width / max_width / media_query, options: {...} } whose
    options replace the card's own while the screen condition holds. */
-const PI_OVERRIDABLE = ["from", "slide", "close_button", "fill", "panel_style"];
+const PI_OVERRIDABLE = ["from", "slide", "close_button", "fill", "panel_style", "command_timeout"];
 
 function piCssLength(v) {
   if (typeof v === "number" && isFinite(v)) return `${v}px`;
@@ -137,7 +138,7 @@ function piNormalize(config) {
     panel.hold = Math.max(0, Number(p.hold) || 0);
     /* An event, or an event entity, has no "off", so it always needs a timeout (default 30 seconds). */
     panel.timeout = Math.max(0, Number(p.timeout) || (fires ? PI_EVENT_TIMEOUT : 0));
-    /* How long a panel opened by a command (a tap on a tile) stays. Without it, `timeout` applies to both. */
+    /* How long a panel opened by a command (a tap on a tile) stays. Without it, the card's command_timeout applies. */
     panel.commandTimeout =
       p.command_timeout === undefined || p.command_timeout === null || p.command_timeout === ""
         ? undefined
@@ -156,6 +157,13 @@ function piNormalize(config) {
   out.slide = slide;
   out.close_button = out.close_button === undefined ? PI_DEFAULTS.close_button : !!out.close_button;
   out.fill = out.fill === undefined ? PI_DEFAULTS.fill : !!out.fill;
+  /* How long a panel that a tap opened stays; 0 keeps it until it is closed. A panel can set its own. */
+  const commandTimeout =
+    out.command_timeout === undefined || out.command_timeout === null || out.command_timeout === ""
+      ? PI_DEFAULTS.command_timeout
+      : Number(out.command_timeout);
+  if (!Number.isFinite(commandTimeout) || commandTimeout < 0) throw new Error("'command_timeout' must be a number of seconds");
+  out.command_timeout = commandTimeout;
   const checkCss = (value, where) => {
     if (value === undefined || value === null) return;
     if (typeof value !== "string") throw new Error(`${where} must be CSS properties as text`);
@@ -733,7 +741,7 @@ class PopInCard extends HTMLElement {
     this._held.delete(name);
     if (this._manualTimer) clearTimeout(this._manualTimer);
     this._manualTimer = null;
-    const closeAfter = p.commandTimeout !== undefined ? p.commandTimeout : p.timeout;
+    const closeAfter = p.commandTimeout !== undefined ? p.commandTimeout : this._config.command_timeout;
     if (closeAfter > 0) {
       this._manualTimer = this._later(closeAfter * 1000, () => {
         if (this._manual === name) {
@@ -968,6 +976,7 @@ const PI_LABELS = {
   fill: "Fill height",
   from: "Slide in from",
   slide: "Slide time (ms)",
+  command_timeout: "Close after a tap (seconds)",
   panel_style: "CSS",
 };
 
@@ -978,6 +987,7 @@ const PI_HELPERS = {
   fill: "Stretch each panel card to the height of the section, so every panel is the same size. The card needs to fill its own height too; see the README.",
   from: "The side a panel slides in from.",
   slide: "How long the slide takes.",
+  command_timeout: "Close a panel by itself this many seconds after a tap opened it. 0 keeps it until it is closed. A panel can set its own.",
   panel_style: "CSS added to the outermost card of every panel that has a background, for example one frosted look for all panels. Only the properties, for example background: red; no selector and no braces. Do not use !important, so card_mod on a card still wins. A panel can replace it with its own style.",
 };
 
@@ -1004,7 +1014,7 @@ const PI_PANEL_HELPERS = {
   priority: "The highest priority wins when several panels want to show. A command wins a tie.",
   hold: "Seconds the panel stays after its trigger clears.",
   timeout: "Close the panel after this many seconds. A command counts from when it opened the panel; a trigger from when its entity changed, so one that started while the screen slept is not shown when it wakes; an event from the event. 0 keeps it open.",
-  command_timeout: "Optional. Close the panel after this many seconds when a tap opened it (a trigger still uses Close after). Empty means Close after applies to both. 0 keeps it until it is closed.",
+  command_timeout: "Optional. Close the panel after this many seconds when a tap opened it. Empty uses the card's setting. 0 keeps it until it is closed.",
   preload: "Build this panel when the card loads and keep it, so it appears at once. Its data stays live while hidden. Not for cameras.",
   style: "Leave empty to use the card's panel style. Write none for no style on this panel, or your own CSS to replace it.",
 };
@@ -1109,6 +1119,7 @@ class PopInCardEditor extends HTMLElement {
             },
           },
           { name: "slide", selector: { number: { min: 0, max: 3000, step: 50, mode: "box" } } },
+          { name: "command_timeout", selector: { number: { min: 0, mode: "box" } } },
         ],
       },
       {
