@@ -86,8 +86,32 @@ conditions:
 | `priority` | `0` | The higher number wins when several panels want to be shown. |
 | `hold` | `0` | Seconds the panel stays after its trigger clears. |
 | `timeout` | `0` | Seconds before the panel closes by itself. A panel shown by a command counts from when it opened; a panel shown by a trigger counts from when its trigger entity last changed (so a trigger that started while the screen slept is not shown when it wakes); a panel shown by an event counts from the event. `0` keeps it until it is closed or its trigger clears. Panels triggered by an event or an event entity default to 30. |
+| `from` | the card's `from` | The side this panel slides in from (`right`, `left`, `top` or `bottom`). |
+| `conditions` | none | Screen conditions that change this panel's `from` while they hold (below). |
 | `preload` | `false` | Build this panel shortly after the card loads and keep it, hidden, so it appears at once (good for maps and graphs that take a while to draw). Its data stays live while hidden. Do not use it on camera panels: the stream would keep running. Ignored on the default panel and in the editor preview. |
 | `style` | none | CSS for this panel only. It replaces `panel_style`. `none` (or an empty string) gives this panel no style. |
+
+### Panel conditions
+
+A panel can slide in from another side while a screen condition holds, so on a desktop every panel comes in from the right and on a phone only some come from the bottom:
+
+```yaml
+type: custom:pop-in-card
+from: right
+panels:
+  - name: climate
+    card: {...}
+  - name: camera
+    card: {...}
+    conditions:
+      - condition: screen
+        max_width: 767
+        options:
+          from: bottom
+```
+
+- Same condition format as the card's `conditions` (`min_width`, `max_width`, `media_query`). The only option a panel condition can set is `from`; `null` gives back the card's `from`.
+- It is checked when the panel is shown, and the panel leaves the way it came. Changing the window size does not move a panel that is already open, and it does not rebuild the card.
 
 ### Triggers
 

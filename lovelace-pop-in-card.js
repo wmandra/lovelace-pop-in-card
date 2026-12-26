@@ -43,7 +43,7 @@ function piCssLength(v) {
   return null;
 }
 
-function piParseConditions(config) {
+function piParseConditions(config, allowed = PI_OVERRIDABLE) {
   const raw = config.conditions;
   if (raw === undefined || raw === null) return [];
   if (!Array.isArray(raw)) throw new Error("'conditions' must be a list");
@@ -62,12 +62,16 @@ function piParseConditions(config) {
     const options = entry.options;
     if (!piIsObject(options) || !Object.keys(options).length) throw new Error(`${where} needs 'options'`);
     for (const key of Object.keys(options)) {
-      if (!PI_OVERRIDABLE.includes(key)) {
-        throw new Error(`${where}: '${key}' cannot be set by a condition (options: ${PI_OVERRIDABLE.join(", ")})`);
+      if (!allowed.includes(key)) {
+        throw new Error(`${where}: '${key}' cannot be set by a condition (options: ${allowed.join(", ")})`);
       }
     }
     return { query: parts.join(" and "), options };
   });
+}
+
+function piCheckFrom(value, where) {
+  if (value !== null && !PI_FROM.includes(value)) throw new Error(`${where}: 'from' must be one of ${PI_FROM.join(", ")}`);
 }
 
 /* The configuration with the options of every condition that holds applied in order (null: the default). */
@@ -121,6 +125,13 @@ function piNormalize(config) {
         }
       }
       panel.trigger = t;
+    }
+    /* A panel can slide in from its own side, and from another one while a screen condition holds. */
+    if (p.from !== undefined && !PI_FROM.includes(p.from)) throw new Error(`Panel '${p.name}': 'from' must be one of ${PI_FROM.join(", ")}`);
+    try {
+      piParseConditions(p, ["from"]).forEach((c) => piCheckFrom(c.options.from, `Panel '${p.name}'`));
+    } catch (e) {
+      throw new Error(`Panel '${p.name}': ${e.message}`);
     }
     panel.priority = Number(p.priority) || 0;
     panel.hold = Math.max(0, Number(p.hold) || 0);
@@ -479,10 +490,10 @@ class PopInCard extends HTMLElement {
         .panel > * { display: block; }
         .fill .panel > * { height: 100%; box-sizing: border-box; }
         .panel.pre { visibility: hidden; pointer-events: none; }
-        .from-right .panel.off { transform: translateX(100%); }
-        .from-left .panel.off { transform: translateX(-100%); }
-        .from-top .panel.off { transform: translateY(-100%); }
-        .from-bottom .panel.off { transform: translateY(100%); }
+        .panel.from-right.off { transform: translateX(100%); }
+        .panel.from-left.off { transform: translateX(-100%); }
+        .panel.from-top.off { transform: translateY(-100%); }
+        .panel.from-bottom.off { transform: translateY(100%); }
         .close {
           position: absolute;
           top: var(--pop-in-card-close-offset, 8px);
@@ -813,7 +824,7 @@ class PopInCard extends HTMLElement {
     }
     const panel = this._panel(name);
     const wrap = document.createElement("div");
-    wrap.className = "panel";
+    wrap.className = `panel from-${this._panelFrom(panel)}`;
     wrap.dataset.panel = name;
     wrap.style.zIndex = name === def ? "0" : String(++this._z);
     rec = { name, wrap, card: null, timer: null, leaving: false, dead: false };
@@ -886,6 +897,16 @@ class PopInCard extends HTMLElement {
         if (css && !(card instanceof HTMLDivElement && card.className === "error")) rec.styler = new PiPanelStyler(card, css);
       }
     });
+  }
+
+  /* The side a panel slides in from: its own `from` (or the card's), changed by its conditions that hold now. */
+  _panelFrom(panel) {
+    let from = panel.from || this._config.from;
+    for (const c of piParseConditions(panel, ["from"])) {
+      if (!window.matchMedia(c.query).matches) continue;
+      from = c.options.from === null ? this._config.from : c.options.from;
+    }
+    return from;
   }
 
   _unmount(name, covered) {

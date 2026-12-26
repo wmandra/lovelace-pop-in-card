@@ -120,6 +120,48 @@ def run():
             check("rejects: " + why, err({"panels": PANELS, **bad}) != "")
         page.set_viewport_size({"width": 800, "height": 600})
 
+        # 1c. A panel's own from, and from while a screen condition holds.
+        page.set_viewport_size({"width": 800, "height": 600})
+        wait(100)
+        panel_from = lambda n: js(f"[...{sr}.querySelector('.panel[data-panel={n}]').classList].find(c => c.startsWith('from-'))")
+        pcond = [{"condition": "screen", "max_width": 500, "options": {"from": "bottom"}}]
+        PP = [
+            {"name": "climate", "card": {"type": "stub", "label": "climate"}},
+            {"name": "camera", "card": {"type": "stub", "label": "camera"}, "conditions": pcond},
+            {"name": "remote", "card": {"type": "stub", "label": "remote"}, "from": "left", "conditions": pcond},
+        ]
+        make({"panels": PP, "default": "climate"})
+        cmd({"show": "camera"})
+        cmd({"show": "remote"})
+        check("a panel without its own from uses the card's", panel_from("climate") == "from-right", panel_from("climate"))
+        check("a condition that does not hold changes nothing", panel_from("camera") == "from-right", panel_from("camera"))
+        check("a panel's own from replaces the card's", panel_from("remote") == "from-left", panel_from("remote"))
+        page.set_viewport_size({"width": 450, "height": 600})
+        wait(100)
+        make({"panels": PP, "default": "climate"})
+        cmd({"show": "camera"})
+        cmd({"show": "remote"})
+        check("on a phone only the panel with the condition changes", (panel_from("climate"), panel_from("camera"), panel_from("remote")) == ("from-right", "from-bottom", "from-bottom"), (panel_from("climate"), panel_from("camera"), panel_from("remote")))
+        wait(300)
+        make({"panels": PP, "default": "climate", "slide": 2000})
+        cmd({"show": "camera"})
+        wait(100)
+        mid = js(f"getComputedStyle({sr}.querySelector('.panel[data-panel=camera]')).transform")
+        parts = [float(x) for x in mid.replace("matrix(", "").replace(")", "").split(",")] if mid.startswith("matrix") else [1, 0, 0, 1, 0, 0]
+        check("a panel with from bottom slides in vertically", abs(parts[4]) < 1 and parts[5] > 1, mid)
+        make({"panels": [{**PP[1], "conditions": [{"condition": "screen", "max_width": 500, "options": {"from": None}}]}, PP[0]], "default": "climate", "from": "top"})
+        cmd({"show": "camera"})
+        check("null on a panel brings the card's from back", panel_from("camera") == "from-top", panel_from("camera"))
+        page.set_viewport_size({"width": 800, "height": 600})
+        wait(100)
+        for bad, why in [
+            ({"from": "up"}, "a bad panel from"),
+            ({"conditions": [{"condition": "screen", "max_width": 500, "options": {"from": "up"}}]}, "a bad from in a panel condition"),
+            ({"conditions": [{"condition": "screen", "max_width": 500, "options": {"slide": 10}}]}, "only from can be set by a panel condition"),
+            ({"conditions": [{"condition": "state", "options": {"from": "left"}}]}, "only screen conditions"),
+        ]:
+            check("rejects: " + why, err({"panels": [{**PP[0], **bad}]}) != "")
+
         # 2. Default panel.
         make({"panels": PANELS, "default": "climate"})
         check("the default panel is shown", names() == ["climate"], names())
