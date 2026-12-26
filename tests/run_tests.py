@@ -83,6 +83,41 @@ def run():
         check("a trigger needs an entity", "entity" in err({"panels": [{"name": "a", "card": {"type": "x"}, "trigger": {}}]}))
         check("a valid config is accepted", err({"panels": PANELS, "default": "climate"}) == "")
 
+        # 1b. conditions: options that apply while a screen condition holds.
+        stage_from = lambda: js(f"[...{sr}.querySelector('.stage').classList].find(c => c.startsWith('from-'))")
+        cond = [{"condition": "screen", "max_width": 500, "options": {"from": "bottom"}}]
+        page.set_viewport_size({"width": 800, "height": 600})
+        make({"panels": PANELS, "default": "climate", "from": "right", "conditions": cond})
+        check("a condition that does not hold changes nothing", stage_from() == "from-right", stage_from())
+        page.set_viewport_size({"width": 450, "height": 600})
+        wait(200)
+        check("when it starts to hold its options apply", stage_from() == "from-bottom", stage_from())
+        check("the default panel is still shown after the rebuild", names() == ["climate"], names())
+        page.set_viewport_size({"width": 800, "height": 600})
+        wait(200)
+        check("and when it stops the base options return", stage_from() == "from-right", stage_from())
+        page.set_viewport_size({"width": 450, "height": 600})
+        make({"panels": PANELS, "default": "climate", "from": "right", "conditions": cond})
+        check("a condition that holds at the start applies at once", stage_from() == "from-bottom", stage_from())
+        make({"panels": PANELS, "default": "climate", "conditions": cond + [{"condition": "screen", "max_width": 500, "options": {"from": "left"}}]})
+        check("a later condition wins", stage_from() == "from-left", stage_from())
+        make({"panels": PANELS, "default": "climate", "from": "top", "conditions": [{"condition": "screen", "max_width": 500, "options": {"from": None}}]})
+        check("null brings the default back", stage_from() == "from-right", stage_from())
+        make({"panels": PANELS, "default": "climate", "conditions": [{"condition": "screen", "media_query": "(max-width: 500px)", "options": {"slide": 50}}]})
+        check("media_query works and slide can be set", js("document.querySelector('pop-in-card').style.getPropertyValue('--pop-in-card-slide')") == "50ms")
+        make({"panels": PANELS, "default": "climate", "conditions": [{"condition": "screen", "min_width": 600, "options": {"from": "left"}}]})
+        check("min_width does not hold on a narrow screen", stage_from() == "from-right", stage_from())
+        for bad, why in [
+            ({"conditions": "no"}, "conditions must be a list"),
+            ({"conditions": [{"condition": "state", "options": {"from": "left"}}]}, "only screen conditions"),
+            ({"conditions": [{"condition": "screen", "options": {"from": "left"}}]}, "a width or media query is needed"),
+            ({"conditions": [{"condition": "screen", "max_width": 500}]}, "options are needed"),
+            ({"conditions": [{"condition": "screen", "max_width": 500, "options": {"panels": []}}]}, "panels cannot be set"),
+            ({"conditions": [{"condition": "screen", "max_width": 500, "options": {"from": "up"}}]}, "a bad value is found now"),
+        ]:
+            check("rejects: " + why, err({"panels": PANELS, **bad}) != "")
+        page.set_viewport_size({"width": 800, "height": 600})
+
         # 2. Default panel.
         make({"panels": PANELS, "default": "climate"})
         check("the default panel is shown", names() == ["climate"], names())

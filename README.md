@@ -57,6 +57,25 @@ Put the card in its own section. Give it height with the layout options (`grid_o
 | `panel_style` | none | CSS put on the outermost card of every panel that paints a background (see Panel style below). |
 | `fill` | `true` | Stretch each panel's card to the full height of the section, so every panel is the same size. A card that draws its own frame (`ha-card`) also needs `height: 100%` in its card-mod, for example `ha-card { height: 100%; }`. |
 
+### Conditions
+
+`conditions` changes the card's own options while a screen condition holds, for example sliding in from the bottom on a phone:
+
+```yaml
+type: custom:pop-in-card
+from: right
+conditions:
+  - condition: screen
+    max_width: 767
+    options:
+      from: bottom
+```
+
+- **Condition:** `condition: screen` with `min_width`, `max_width` (pixels or a CSS length) and/or `media_query`. It follows the window live (resizing, rotating).
+- **Options:** `from`, `slide`, `close_button`, `fill` and `panel_style`. Not `panels` or `default`. A mistake (unknown option, bad value) is reported when the card loads.
+- **Several conditions:** every one that holds is applied in order, later ones win. `null` brings an option back to its default.
+- When the settings change the card is rebuilt, so a panel that was shown by a command closes (a panel shown by a trigger comes back).
+
 ### Panels
 
 | Option | Default | What it does |
