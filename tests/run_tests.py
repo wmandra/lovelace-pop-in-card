@@ -777,6 +777,25 @@ def run():
         )
         check("a preloaded panel is built at load, hidden, off to the side and inert", r is not None and r["pre"] and r["off"] and r["vis"] == "hidden" and r["pe"] == "none" and r["card"], r)
         check("it is laid out at its real size while hidden (so maps and graphs draw)", r is not None and r["h"] > 50, r)
+        # The off-screen position comes from the panel's own from- class, so a preloaded panel needs it too.
+        def pre_tf(config, name="map"):
+            make(config)
+            page.wait_for_timeout(700)
+            return js(
+                f"""(() => {{
+                  const m = {sr}.querySelector('.panel[data-panel="{name}"]');
+                  return m ? {{ cls: m.className, tf: getComputedStyle(m).transform }} : null;
+                }})()"""
+            )
+
+        q = pre_tf({"panels": PRE, "default": "base", "slide": 120})
+        check("a preloaded panel waits off to the right (it has its from class and a transform)", q is not None and "from-right" in q["cls"] and q["tf"] not in ("none", ""), q)
+        q = pre_tf({"panels": [PRE[0], {**PRE[1], "from": "left"}, PRE[2]], "default": "base", "slide": 120})
+        check("a preloaded panel with its own from waits on that side", q is not None and "from-left" in q["cls"] and q["tf"].startswith("matrix(1, 0, 0, 1, -"), q)
+        q = pre_tf({"panels": PRE, "default": "base", "from": "bottom", "slide": 120})
+        check("a preloaded panel follows the card's from", q is not None and "from-bottom" in q["cls"] and q["tf"] not in ("none", ""), q)
+        make({"panels": PRE, "default": "base", "slide": 120})
+        page.wait_for_timeout(700)
         check("a panel without preload is not built until it is shown", r is not None and not r["water"], r)
         js(f"window.__preCard = {sr}.querySelector('.panel[data-panel=\"map\"]').firstElementChild")
         js("(() => window.cmd({ show: 'map' }))()")

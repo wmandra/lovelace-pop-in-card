@@ -896,7 +896,7 @@ class PopInCard extends HTMLElement {
   _mountHidden(panel) {
     const name = panel.name;
     const wrap = document.createElement("div");
-    wrap.className = "panel off pre";
+    wrap.className = `panel from-${this._panelFrom(panel)} off pre`;
     wrap.dataset.panel = name;
     const rec = { name, wrap, card: null, timer: null, leaving: false, dead: false, pre: true };
     this._recs.set(name, rec);
