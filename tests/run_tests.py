@@ -107,6 +107,8 @@ def run():
         check("media_query works and slide can be set", js("document.querySelector('pop-in-card').style.getPropertyValue('--pop-in-card-slide')") == "50ms")
         make({"panels": PANELS, "default": "climate", "conditions": [{"condition": "screen", "min_width": 600, "options": {"from": "left"}}]})
         check("min_width does not hold on a narrow screen", stage_from() == "from-right", stage_from())
+        page.set_viewport_size({"width": 800, "height": 600})
+        wait(100)
         for bad, why in [
             ({"conditions": "no"}, "conditions must be a list"),
             ({"conditions": [{"condition": "state", "options": {"from": "left"}}]}, "only screen conditions"),
