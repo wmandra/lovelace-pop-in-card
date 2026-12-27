@@ -730,6 +730,65 @@ def run():
         make({"panels": panels, "slide": 0})
         r = js(probe, "coffee")
         check("with no panel_style nothing is added", all(x["bg"] != FR and not x["marked"] for x in r), r)
+
+        # 1d. A panel condition can set the panel's style too.
+        def leaf_css(n, prop="marginRight"):
+            return js(
+                """async ([n, prop]) => {
+                  await new Promise((r) => setTimeout(r, 450));
+                  const card = document.querySelector('pop-in-card');
+                  const leaf = card.shadowRoot.querySelector('.panel[data-panel="' + n + '"] t-leaf');
+                  return leaf ? getComputedStyle(leaf.shadowRoot.querySelector('ha-card'))[prop] : null;
+                }""",
+                [n, prop],
+            )
+
+        def styled_panel(extra=None, **kw):
+            conds = [{"condition": "screen", "max_width": 500, "options": {"style": "margin-right: 0;"}}]
+            return {"name": "img", "card": {"type": "x", "tag": "t-leaf"}, "style": "margin-right: 33px;", "conditions": conds, **(extra or {}), **kw}
+
+        page.set_viewport_size({"width": 800, "height": 600})
+        wait(100)
+        make({"panels": [styled_panel()], "default": "img", "slide": 0})
+        check("a panel style applies where no condition holds", leaf_css("img") == "33px", leaf_css("img"))
+        page.set_viewport_size({"width": 450, "height": 600})
+        check("the condition's style wins while it holds, live", leaf_css("img") == "0px", leaf_css("img"))
+        page.set_viewport_size({"width": 800, "height": 600})
+        check("and the panel's style is back when it stops", leaf_css("img") == "33px", leaf_css("img"))
+        make({"panels": [styled_panel(None, style=None)], "default": "img", "slide": 0, "panel_style": "margin-right: 21px; border-radius: 9px;"})
+        check("the card's panel_style is the base without a panel style", leaf_css("img") == "21px", leaf_css("img"))
+        page.set_viewport_size({"width": 450, "height": 600})
+        check("a condition adds to panel_style and keeps the other properties", (leaf_css("img"), leaf_css("img", "borderTopLeftRadius")) == ("0px", "9px"), (leaf_css("img"), leaf_css("img", "borderTopLeftRadius")))
+        make({"panels": [styled_panel({"conditions": [{"condition": "screen", "max_width": 500, "options": {"style": "none"}}]})], "default": "img", "slide": 0})
+        check("style none in a condition takes the panel style away while it holds", leaf_css("img") != "33px", leaf_css("img"))
+        page.set_viewport_size({"width": 800, "height": 600})
+        check("and it comes back", leaf_css("img") == "33px", leaf_css("img"))
+        make({"panels": [styled_panel({"conditions": [{"condition": "screen", "max_width": 500, "options": {"style": None}}]}, style="margin-right: 33px;")], "default": "img", "slide": 0, "panel_style": "margin-right: 5px;"})
+        page.set_viewport_size({"width": 450, "height": 600})
+        check("null in a condition goes back to the panel's own style", leaf_css("img") == "33px", leaf_css("img"))
+        page.set_viewport_size({"width": 800, "height": 600})
+        make({"panels": [{"name": "img", "card": {"type": "x", "tag": "t-leaf"}, "conditions": [{"condition": "screen", "max_width": 500, "options": {"style": "margin-right: 7px;"}}]}], "default": "img", "slide": 0})
+        check("a condition style on a panel with no style does nothing off-phone", leaf_css("img") != "7px", leaf_css("img"))
+        page.set_viewport_size({"width": 450, "height": 600})
+        check("and styles the card on a phone", leaf_css("img") == "7px", leaf_css("img"))
+        check("a condition with only style leaves the slide side alone", panel_from("img") == "from-right", panel_from("img"))
+        page.set_viewport_size({"width": 800, "height": 600})
+        wait(100)
+        both = {"condition": "screen", "max_width": 500, "options": {"from": "bottom", "style": "margin-right: 0;"}}
+        make({"panels": [styled_panel({"conditions": [both]})], "default": "img", "slide": 0})
+        check("a condition can set from and style together", panel_from("img") == "from-right" and leaf_css("img") == "33px", (panel_from("img"), leaf_css("img")))
+        page.set_viewport_size({"width": 450, "height": 600})
+        wait(100)
+        make({"panels": [styled_panel({"conditions": [both]})], "default": "img", "slide": 0})
+        check("on a phone both apply", panel_from("img") == "from-bottom" and leaf_css("img") == "0px", (panel_from("img"), leaf_css("img")))
+        page.set_viewport_size({"width": 800, "height": 600})
+        for bad, why in [
+            ({"conditions": [{"condition": "screen", "max_width": 500, "options": {"style": "a { color: red; }"}}]}, "braces in a condition style"),
+            ({"conditions": [{"condition": "screen", "max_width": 500, "options": {"style": 5}}]}, "a condition style that is not text"),
+        ]:
+            check("rejects: " + why, err({"panels": [{**PP[0], **bad}]}) != "")
+        check("a condition with only style is fine", err({"panels": [styled_panel()]}) == "")
+
         make({"panels": panels, "panel_style": FROST, "slide": 0})
         js("async () => { await window.cmd({ show: 'coffee' }); await new Promise((r) => setTimeout(r, 400)); }")
         before = js("document.querySelector('pop-in-card').shadowRoot.querySelectorAll('.panel').length")

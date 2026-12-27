@@ -112,7 +112,20 @@ panels:
           from: bottom
 ```
 
-- Same condition format as the card's `conditions` (`min_width`, `max_width`, `media_query`). The only option a panel condition can set is `from`; `null` gives back the card's `from`.
+- Same condition format as the card's `conditions` (`min_width`, `max_width`, `media_query`). A panel condition can set `from` (`null` gives back the card's `from`) and `style`.
+- `style` in a condition is CSS properties, like the panel's `style`, and is added after the panel's style (or the card's `panel_style`) while the condition holds, so what it sets wins and the other properties stay. `none` or an empty style takes the style away while it holds; `null` goes back to the panel's own. Unlike `from`, it follows the window live, including on a panel that is already open.
+
+```yaml
+panels:
+  - name: package
+    style: margin-right: 15%;
+    conditions:
+      - condition: screen
+        max_width: 767
+        options:
+          from: bottom
+          style: margin-right: 0;
+```
 - It is checked when the panel is shown, and the panel leaves the way it came. Changing the window size does not move a panel that is already open, and it does not rebuild the card.
 
 ### Triggers

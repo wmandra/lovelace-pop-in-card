@@ -36,6 +36,7 @@ const PI_EVENT_TIMEOUT = 30;
 
 /* `conditions`: a list of { condition: screen, min_width / max_width / media_query, options: {...} } whose
    options replace the card's own while the screen condition holds. */
+const PI_PANEL_OVERRIDABLE = ["from", "style"];
 const PI_OVERRIDABLE = ["from", "slide", "close_button", "fill", "panel_style", "command_timeout"];
 
 function piCssLength(v) {
@@ -130,7 +131,10 @@ function piNormalize(config) {
     /* A panel can slide in from its own side, and from another one while a screen condition holds. */
     if (p.from !== undefined && !PI_FROM.includes(p.from)) throw new Error(`Panel '${p.name}': 'from' must be one of ${PI_FROM.join(", ")}`);
     try {
-      piParseConditions(p, ["from"]).forEach((c) => piCheckFrom(c.options.from, `Panel '${p.name}'`));
+      piParseConditions(p, PI_PANEL_OVERRIDABLE).forEach((c) => {
+        if ("from" in c.options) piCheckFrom(c.options.from, `Panel '${p.name}'`);
+        if ("style" in c.options) piCheckCss(c.options.style, "'style'");
+      });
     } catch (e) {
       throw new Error(`Panel '${p.name}': ${e.message}`);
     }
@@ -164,24 +168,38 @@ function piNormalize(config) {
       : Number(out.command_timeout);
   if (!Number.isFinite(commandTimeout) || commandTimeout < 0) throw new Error("'command_timeout' must be a number of seconds");
   out.command_timeout = commandTimeout;
-  const checkCss = (value, where) => {
-    if (value === undefined || value === null) return;
-    if (typeof value !== "string") throw new Error(`${where} must be CSS properties as text`);
-    if (/[{}]/.test(value)) {
-      throw new Error(`${where} is only the CSS properties (background: ...;), with no selector and no braces`);
-    }
-  };
-  checkCss(out.panel_style, "'panel_style'");
-  for (const p of out.panels) checkCss(p.style, `Panel '${p.name}': 'style'`);
+  piCheckCss(out.panel_style, "'panel_style'");
+  for (const p of out.panels) piCheckCss(p.style, `Panel '${p.name}': 'style'`);
   return out;
 }
 
+function piCheckCss(value, where) {
+  if (value === undefined || value === null) return;
+  if (typeof value !== "string") throw new Error(`${where} must be CSS properties as text`);
+  if (/[{}]/.test(value)) {
+    throw new Error(`${where} is only the CSS properties (background: ...;), with no selector and no braces`);
+  }
+}
+
 /* The CSS a panel gets: its own 'style' if it has one (empty or 'none' means no style), else the card's 'panel_style'. */
-function piPanelCss(config, panel) {
+function piPanelCss(config, panel, matches = (q) => window.matchMedia(q).matches) {
   const own = panel.style;
   const css = own === undefined || own === null ? config.panel_style : own;
-  const text = typeof css === "string" ? css.trim() : "";
-  if (text === "" || text.toLowerCase() === "none") return "";
+  const clean = (v) => {
+    const t = typeof v === "string" ? v.trim() : "";
+    return t.toLowerCase() === "none" ? "" : t;
+  };
+  let text = clean(css);
+  /* A condition that holds adds its `style` after the panel's, so what it sets wins; `none` or an empty
+     style takes everything away while it holds, and null goes back to the panel's own. */
+  for (const c of piParseConditions(panel, PI_PANEL_OVERRIDABLE)) {
+    if (!("style" in c.options) || !matches(c.query)) continue;
+    const v = c.options.style;
+    if (v === null) text = clean(css);
+    else if (clean(v) === "") text = "";
+    else text = text ? `${text.replace(/;?\s*$/, ";")}\n${clean(v)}` : clean(v);
+  }
+  if (text === "") return "";
   // The style is only properties; they are put on the card.
   return `ha-card {\n${text}\n}`;
 }
@@ -229,6 +247,14 @@ class PiPanelStyler {
       if (real) this._schedule(true);
     };
     this._schedule(true);
+  }
+
+  /* The style changed (a screen condition started or stopped holding): put the new one on every styled card. */
+  setCss(css) {
+    if (this._dead || css === this._css) return;
+    this._css = css;
+    for (const root of this._styled) this._inject(root);
+    this._schedule(false);
   }
 
   dispose() {
@@ -388,6 +414,9 @@ class PopInCard extends HTMLElement {
     this._conditions = piParseConditions(config);
     this._unwatchMedia();
     this._mqls = this._conditions.map((c) => window.matchMedia(c.query));
+    const queries = new Set();
+    for (const p of config.panels || []) for (const c of piParseConditions(p, PI_PANEL_OVERRIDABLE)) queries.add(c.query);
+    this._panelMqls = [...queries].map((q) => window.matchMedia(q));
     /* each condition's options must be valid by themselves, so a mistake shows now and not on a phone */
     this._conditions.forEach((c) => piNormalize(piEffective(config, [c], [true])));
     this._config = piNormalize(this._effectiveRaw());
@@ -406,10 +435,28 @@ class PopInCard extends HTMLElement {
   _watchMedia() {
     if (!this._onMedia) this._onMedia = () => this._mediaChanged();
     (this._mqls || []).forEach((m) => m.addEventListener("change", this._onMedia));
+    /* a panel's own conditions can change its style while a panel is on screen */
+    if (!this._onPanelMedia) this._onPanelMedia = () => this._restylePanels();
+    (this._panelMqls || []).forEach((m) => m.addEventListener("change", this._onPanelMedia));
   }
 
   _unwatchMedia() {
     (this._mqls || []).forEach((m) => this._onMedia && m.removeEventListener("change", this._onMedia));
+    (this._panelMqls || []).forEach((m) => this._onPanelMedia && m.removeEventListener("change", this._onPanelMedia));
+  }
+
+  /* The style of every panel that is built, for the conditions that hold now. */
+  _restylePanels() {
+    for (const [name, rec] of this._recs || []) {
+      const panel = this._panel(name);
+      if (!panel || !rec.card) continue;
+      const css = piPanelCss(this._config, panel);
+      if (rec.styler && !css) {
+        rec.styler.dispose();
+        rec.styler = null;
+      } else if (rec.styler) rec.styler.setCss(css);
+      else if (css && !(rec.card instanceof HTMLDivElement && rec.card.className === "error")) rec.styler = new PiPanelStyler(rec.card, css);
+    }
   }
 
   /* A condition started or stopped holding: rebuild only if the settings are now different. */
@@ -916,8 +963,8 @@ class PopInCard extends HTMLElement {
   /* The side a panel slides in from: its own `from` (or the card's), changed by its conditions that hold now. */
   _panelFrom(panel) {
     let from = panel.from || this._config.from;
-    for (const c of piParseConditions(panel, ["from"])) {
-      if (!window.matchMedia(c.query).matches) continue;
+    for (const c of piParseConditions(panel, PI_PANEL_OVERRIDABLE)) {
+      if (!("from" in c.options) || !window.matchMedia(c.query).matches) continue;
       from = c.options.from === null ? this._config.from : c.options.from;
     }
     return from;
