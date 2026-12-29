@@ -163,6 +163,8 @@ timeout: 20                   # default 30
 
 The editor has Id and Default panel at the top, then two collapsible groups: Appearance (show close, fill height) and Behavior (slide in from, slide time, close after a tap). Under Panels there is one tab per panel, named after the panel, each with its own visual card editor. Under the card editor, a panel has its name and, in a collapsible group, its trigger entity or event, the states it shows for, priority, hold and timeout, and a Loading group with the preload switch. The toolbar above the card editor switches to the code editor and moves, copies, cuts or deletes the panel. Panels follow the order of the tabs, which sets the slide direction. If Home Assistant's card editor is not available, the panels are one YAML list.
 
+A panel also has **Slide in from** (or the card's setting), and the card and each panel have a **Conditions** panel: one box per screen condition with a width or a media query and the options it changes (the card's `from`, `slide`, `close_button`, `fill`, `command_timeout` and `panel_style`; a panel's `from` and `style`). The plus button starts a condition for screens up to 767 pixels wide that slides in from the bottom. Setting an option back to its default with `null` is YAML only. The card shows a sample in the card picker.
+
 The preview in the editor dialog shows the panel of the tab you are on and follows tab changes, even when the card has no default panel. Cards on a dashboard are not affected.
 
 ## Commands

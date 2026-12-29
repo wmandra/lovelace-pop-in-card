@@ -1034,6 +1034,98 @@ def run():
         check("editor: a new event drops the old data", r["changed"] == {"event": "other"}, r["changed"])
         check("editor: an entity wins over an event", r["entity"] == {"entity": "binary_sensor.x"}, r["entity"])
 
+        # 24. editor: groups, panel from, conditions, preview
+        r = js(
+            """() => {
+              const ed = document.createElement('pop-in-card-editor');
+              document.body.appendChild(ed);
+              const events = [];
+              ed.addEventListener('config-changed', e => events.push(e.detail.config));
+              const base = {type: 'custom:pop-in-card', from: 'right', conditions: [{condition: 'screen', max_width: 767, options: {from: 'bottom', slide: null}}], panels: [{name: 'a', from: 'left', card: {type: 'x'}, conditions: [{condition: 'screen', min_width: 768, options: {from: 'top'}}]}, {name: 'b', card: {type: 'x'}}]};
+              ed.setConfig(base);
+              const last = () => events[events.length - 1];
+              const root = ed.shadowRoot;
+              const pf = () => root.querySelector('.panelform');
+              const ch = (f, v) => f.dispatchEvent(new CustomEvent('value-changed', {detail: {value: v}}));
+              const cf = (id, i) => root.querySelectorAll('#' + id + ' .condbox ha-form')[i];
+              const names = (s) => s.flatMap(x => x.schema ? names(x.schema) : [x.name]);
+              const out = {};
+              const groups = (f) => f.schema.filter(g => g.type === 'expandable').map(g => [g.name, g.flatten === true]);
+              out.groups = [groups(root.querySelector('#main')), groups(pf())];
+              out.preview = (window.customCards.find(c => c.type === 'pop-in-card') || {}).preview;
+              out.fromData = [pf().data.from, names(pf().schema).includes('from')];
+              ch(pf(), {...pf().data, from: '__inherit__'});
+              out.fromInherit = 'from' in last().panels[0];
+              ch(pf(), {...pf().data, from: 'bottom'});
+              out.fromSet = last().panels[0].from;
+              out.keepsConds = [last().panels[0].conditions, last().conditions];
+              out.cardCondData = cf('cardconds', 0).data;
+              out.panelCondData = cf('panelconds', 0).data;
+              out.cardSchema = names(cf('cardconds', 0).schema);
+              out.panelSchema = names(cf('panelconds', 0).schema);
+              ch(cf('cardconds', 0), {...cf('cardconds', 0).data, from: '__unset__', close_button: 'false', slide: 500, max_width: '600'});
+              out.cardEdit = last().conditions[0];
+              ch(cf('cardconds', 0), {...cf('cardconds', 0).data, min_width: '', max_width: '40rem'});
+              out.cardEdit2 = last().conditions[0];
+              ch(cf('panelconds', 0), {...cf('panelconds', 0).data, from: 'right', style: 'color: red;'});
+              out.panelEdit = last().panels[0].conditions[0];
+              root.querySelector('#cardconds .addcond').click();
+              out.cardAdd = [last().conditions.length, last().conditions[1], root.querySelectorAll('#cardconds .condbox').length];
+              root.querySelector('#panelconds .addcond').click();
+              out.panelAdd = [last().panels[0].conditions.length, last().panels[1].conditions];
+              out.validAdd = (() => { try { document.createElement('pop-in-card').setConfig({...last(), panels: last().panels.map(p => ({...p, card: {type: 'markdown', content: 'x'}}))}); return 'no error'; } catch (e) { return e.message; } })();
+              root.querySelectorAll('#cardconds .rmcond')[1].click();
+              root.querySelectorAll('#cardconds .rmcond')[0].click();
+              out.cardRemoved = ['conditions' in last(), root.querySelectorAll('#cardconds .condbox').length];
+              out.panelFormsAfter = root.querySelectorAll('#panelconds .condbox').length;
+              root.querySelectorAll('.tab')[1].click();
+              out.tabTwo = [root.querySelectorAll('#panelconds .condbox').length, pf().data.from];
+              root.querySelector('#panelconds .addcond').click();
+              out.tabTwoAdd = last().panels[1].conditions;
+              root.querySelectorAll('#panelconds .rmcond')[0].click();
+              out.tabTwoRemove = 'conditions' in last().panels[1];
+              ed.remove();
+              return out;
+            }"""
+        )
+        check("editor: groups are named and flattened", r["groups"] == [[["appearance", True], ["behavior", True], ["card_css", True]], [["panel_css", True], ["trigger", True], ["loading", True]]], r["groups"])
+        check("editor: the picker preview is on", r["preview"] is True, r["preview"])
+        check("editor: a panel shows its own from", r["fromData"] == ["left", True], r["fromData"])
+        check("editor: same as the card removes the panel's from", r["fromInherit"] is False, r["fromInherit"])
+        check("editor: a panel from is written", r["fromSet"] == "bottom", r["fromSet"])
+        check("editor: conditions survive other edits", r["keepsConds"] == [[{"condition": "screen", "min_width": 768, "options": {"from": "top"}}], [{"condition": "screen", "max_width": 767, "options": {"from": "bottom", "slide": None}}]], r["keepsConds"])
+        check("editor: a card condition shows its screen and options", r["cardCondData"]["max_width"] == "767" and r["cardCondData"]["from"] == "bottom" and r["cardCondData"]["close_button"] == "__unset__" and r["cardCondData"]["min_width"] == "", r["cardCondData"])
+        check("editor: a panel condition shows its from", r["panelCondData"]["from"] == "top" and r["panelCondData"]["min_width"] == "768", r["panelCondData"])
+        check("editor: card condition fields", r["cardSchema"] == ["min_width", "max_width", "media_query", "from", "slide", "close_button", "fill", "command_timeout", "panel_style"], r["cardSchema"])
+        check("editor: panel condition fields", r["panelSchema"] == ["min_width", "max_width", "media_query", "from", "style"], r["panelSchema"])
+        check("editor: a card condition edit writes numbers, booleans and keeps the rest", r["cardEdit"] == {"condition": "screen", "max_width": 600, "options": {"close_button": False, "slide": 500}}, r["cardEdit"])
+        check("editor: a CSS length stays text, an emptied field goes", r["cardEdit2"] == {"condition": "screen", "max_width": "40rem", "options": {"close_button": False, "slide": 500}}, r["cardEdit2"])
+        check("editor: a panel condition edit", r["panelEdit"] == {"condition": "screen", "min_width": 768, "options": {"from": "right", "style": "color: red;"}}, r["panelEdit"])
+        check("editor: add a card condition", r["cardAdd"] == [2, {"condition": "screen", "max_width": 767, "options": {"from": "bottom"}}, 2], r["cardAdd"])
+        check("editor: add a panel condition only to that panel", r["panelAdd"] == [2, None], r["panelAdd"])
+        check("editor: an added condition is valid for the card", r["validAdd"] == "no error", r["validAdd"])
+        check("editor: removing the last condition removes the key", r["cardRemoved"] == [False, 0], r["cardRemoved"])
+        check("editor: panel conditions follow the selected tab", r["tabTwo"] == [0, "__inherit__"] and r["panelFormsAfter"] == 2, [r["tabTwo"], r["panelFormsAfter"]])
+        check("editor: adding and removing on the second panel", r["tabTwoAdd"] == [{"condition": "screen", "max_width": 767, "options": {"from": "bottom"}}] and r["tabTwoRemove"] is False, [r["tabTwoAdd"], r["tabTwoRemove"]])
+
+        r = js(
+            """() => {
+              const ed = document.createElement('pop-in-card-editor');
+              document.body.appendChild(ed);
+              const events = [];
+              ed.addEventListener('config-changed', e => events.push(e.detail.config));
+              ed.setConfig({type: 'custom:pop-in-card', conditions: [{condition: 'screen', min_width: null, max_width: '767px', media_query: '(orientation: portrait)', options: {close_button: true, fill: false, slide: 200}}], panels: [{name: 'a', card: {type: 'x'}}]});
+              const f = () => ed.shadowRoot.querySelector('#cardconds .condbox ha-form');
+              const out = {data: [f().data.close_button, f().data.fill, f().data.slide]};
+              f().dispatchEvent(new CustomEvent('value-changed', {detail: {value: {...f().data, slide: 300}}}));
+              out.kept = events[events.length - 1].conditions[0];
+              ed.remove();
+              return out;
+            }"""
+        )
+        check("editor: on and off options show as such", r["data"] == ["true", "false", 200], r["data"])
+        check("editor: editing one option keeps the others and the screen fields as written", r["kept"] == {"condition": "screen", "min_width": None, "max_width": "767px", "media_query": "(orientation: portrait)", "options": {"close_button": True, "fill": False, "slide": 300}}, r["kept"])
+
         browser.close()
     server.shutdown()
     print()

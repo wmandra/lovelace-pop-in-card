@@ -1040,6 +1040,7 @@ const PI_HELPERS = {
 
 const PI_PANEL_LABELS = {
   name: "Name",
+  from: "Slide in from",
   trigger_entity: "Trigger entity",
   trigger_event: "Trigger event",
   trigger_state: "Show while the state is",
@@ -1054,6 +1055,7 @@ const PI_PANEL_LABELS = {
 
 const PI_PANEL_HELPERS = {
   name: "What a command or the default panel calls this panel. Must be unique.",
+  from: "The side this panel slides in from. Screen conditions below can change it.",
   trigger_entity: "Optional. The panel shows itself while this entity matches.",
   trigger_event: "Optional, instead of an entity. The panel shows when this Home Assistant event fires, for the time set in Close after (30 seconds if empty). An event that fires while the screen sleeps is missed.",
   trigger_state: "One state or several, separated by commas. Empty means on.",
@@ -1067,6 +1069,30 @@ const PI_PANEL_HELPERS = {
 };
 
 const PI_NONE = "__none__";
+const PI_INHERIT = "__inherit__";
+const PI_UNSET = "__unset__";
+const PI_COND_LABELS = {
+  min_width: "Screen at least this wide",
+  max_width: "Screen at most this wide",
+  media_query: "Or a media query",
+  from: "Slide in from",
+  close_button: "Show close",
+  panel_style: "CSS",
+  style: "CSS",
+};
+const PI_COND_HELPERS = {
+  min_width: "Pixels or a CSS length, for example 768.",
+  max_width: "Pixels or a CSS length, for example 767.",
+  media_query: "For example (orientation: portrait). Combined with the widths.",
+  slide: "Leave empty to keep the card's.",
+  command_timeout: "Leave empty to keep the card's.",
+};
+const PI_FROM_OPTIONS = [
+  { value: "right", label: "Right" },
+  { value: "left", label: "Left" },
+  { value: "top", label: "Top" },
+  { value: "bottom", label: "Bottom" },
+];
 
 function piSplitList(text) {
   const items = String(text === undefined || text === null ? "" : text)
@@ -1139,6 +1165,8 @@ class PopInCardEditor extends HTMLElement {
       },
       {
         type: "expandable",
+        name: "appearance",
+        flatten: true,
         title: "Appearance",
         icon: "mdi:palette-outline",
         schema: [
@@ -1148,6 +1176,8 @@ class PopInCardEditor extends HTMLElement {
       },
       {
         type: "expandable",
+        name: "behavior",
+        flatten: true,
         title: "Behavior",
         icon: "mdi:animation-play-outline",
         schema: [
@@ -1171,6 +1201,8 @@ class PopInCardEditor extends HTMLElement {
       },
       {
         type: "expandable",
+        name: "card_css",
+        flatten: true,
         title: "Panel style",
         icon: "mdi:format-paint",
         schema: [{ name: "panel_style", selector: { text: { multiline: true } } }],
@@ -1181,14 +1213,19 @@ class PopInCardEditor extends HTMLElement {
   _panelSchema() {
     return [
       { name: "name", selector: { text: {} } },
+      { name: "from", selector: { select: { mode: "dropdown", options: [{ value: PI_INHERIT, label: "Same as the card" }, ...PI_FROM_OPTIONS] } } },
       {
         type: "expandable",
+        name: "panel_css",
+        flatten: true,
         title: "Panel style",
         icon: "mdi:format-paint",
         schema: [{ name: "style", selector: { text: { multiline: true } } }],
       },
       {
         type: "expandable",
+        name: "trigger",
+        flatten: true,
         title: "Trigger and timing",
         icon: "mdi:flash-outline",
         schema: [
@@ -1204,6 +1241,8 @@ class PopInCardEditor extends HTMLElement {
       },
       {
         type: "expandable",
+        name: "loading",
+        flatten: true,
         title: "Loading",
         icon: "mdi:timer-sand",
         schema: [{ name: "preload", selector: { boolean: {} } }],
@@ -1230,12 +1269,17 @@ class PopInCardEditor extends HTMLElement {
         .iconbtn[disabled] { opacity: 0.35; cursor: default; pointer-events: none; }
         .cardeditor { margin-top: 4px; }
         .panelform { display: block; margin-top: 16px; }
+        ha-expansion-panel.condpanel { display: block; margin-top: 16px; }
+        .condbox { border: 1px solid var(--divider-color); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+        .condbox button, .addcond { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--divider-color); background: none; color: var(--primary-text-color); cursor: pointer; }
+        .condinner { padding: 0 8px 8px; }
         [hidden] { display: none !important; }
         .typeform { margin-top: 8px; }
         .typeform button { margin-top: 8px; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--primary-color); background: none; color: var(--primary-color); font: inherit; cursor: pointer; }
         .error { color: var(--error-color, #db4437); font-size: 12px; }
       </style>
       <ha-form id="main"></ha-form>
+      <ha-expansion-panel class="condpanel" id="cardconds" outlined header="Conditions"></ha-expansion-panel>
       <div class="section">
         <div class="title">Panels</div>
         <div id="panels"></div>
@@ -1251,6 +1295,7 @@ class PopInCardEditor extends HTMLElement {
     };
     this._form.addEventListener("value-changed", (ev) => this._formChanged(ev));
     if (this._hass) this._form.hass = this._hass;
+    this._cardConds = this.shadowRoot.querySelector("#cardconds");
     this._holder = this.shadowRoot.querySelector("#panels");
     this._error = this.shadowRoot.querySelector("#panels-error");
   }
@@ -1295,7 +1340,9 @@ class PopInCardEditor extends HTMLElement {
       <div class="tabs"></div>
       <div class="toolbar"></div>
       <div class="cardeditor"></div>
-      <ha-form class="panelform"></ha-form>`;
+      <ha-form class="panelform"></ha-form>
+      <ha-expansion-panel class="condpanel" id="panelconds" outlined header="Conditions"></ha-expansion-panel>`;
+    this._panelConds = this._holder.querySelector("#panelconds");
     this._tabsEl = this._holder.querySelector(".tabs");
     this._toolbarEl = this._holder.querySelector(".toolbar");
     this._editorHolder = this._holder.querySelector(".cardeditor");
@@ -1320,6 +1367,7 @@ class PopInCardEditor extends HTMLElement {
     const list = (v) => (v === undefined ? "" : (Array.isArray(v) ? v : [v]).join(", "));
     return {
       name: panel.name || "",
+      from: typeof panel.from === "string" ? panel.from : PI_INHERIT,
       style: typeof panel.style === "string" ? panel.style : "",
       trigger_entity: t ? t.entity || "" : "",
       trigger_event: t ? t.event || "" : "",
@@ -1362,6 +1410,7 @@ class PopInCardEditor extends HTMLElement {
 
     this._toolbarEl.innerHTML = "";
     this._panelForm.hidden = adding;
+    this._panelConds.hidden = adding;
     if (adding) {
       this._renderCardEditor(null);
       return;
@@ -1391,6 +1440,7 @@ class PopInCardEditor extends HTMLElement {
 
     const { card } = this._split(panels[sel]);
     this._panelForm.data = this._panelData(panels[sel]);
+    this._renderConds("panel");
     this._renderCardEditor(card);
   }
 
@@ -1552,6 +1602,7 @@ class PopInCardEditor extends HTMLElement {
     const ct = value.command_timeout;
     if (ct !== undefined && ct !== null && ct !== "") out.command_timeout = Number(ct) || 0;
     if (value.preload === true) out.preload = true;
+    if (typeof value.from === "string" && value.from !== PI_INHERIT) out.from = value.from;
     const entity = typeof value.trigger_entity === "string" ? value.trigger_entity.trim() : "";
     if (entity) {
       const trigger = { entity };
@@ -1566,7 +1617,7 @@ class PopInCardEditor extends HTMLElement {
       out.trigger = { event, ...(old && old.event === event && old.data ? { data: old.data } : {}) };
     }
     for (const [k, v] of Object.entries(rest)) {
-      if (!["name", "priority", "hold", "timeout", "command_timeout", "trigger", "style", "preload"].includes(k)) out[k] = v;
+      if (!["name", "from", "priority", "hold", "timeout", "command_timeout", "trigger", "style", "preload"].includes(k)) out[k] = v;
     }
     out.card = card;
     panels[this._selected] = out;
@@ -1574,6 +1625,157 @@ class PopInCardEditor extends HTMLElement {
     if (this._config.default === current.name && name !== current.name) config.default = name;
     this._last.panels = JSON.stringify(panels);
     this._fire(config);
+  }
+
+  /* ---- screen conditions: one box per condition, for the card (options) or the selected panel (from, style) ---- */
+  _condHost(kind) {
+    return kind === "card" ? this._cardConds : this._panelConds;
+  }
+
+  _condList(kind) {
+    const src = kind === "card" ? this._config : this._panels()[this._selected];
+    const list = src && src.conditions;
+    return Array.isArray(list) ? list : [];
+  }
+
+  _setConds(kind, list) {
+    if (kind === "card") {
+      const out = { ...this._config };
+      if (list.length) out.conditions = list;
+      else delete out.conditions;
+      this._fire(out);
+      return;
+    }
+    const panels = this._panels().slice();
+    const cur = { ...panels[this._selected] };
+    if (list.length) cur.conditions = list;
+    else delete cur.conditions;
+    panels[this._selected] = cur;
+    this._last.panels = JSON.stringify(panels);
+    this._fire({ ...this._config, panels });
+  }
+
+  _condSchema(kind) {
+    const text = (name, multiline) => ({ name, selector: { text: multiline ? { multiline: true } : {} } });
+    const pick = (name, options) => ({ name, selector: { select: { mode: "dropdown", options } } });
+    const unset = { value: PI_UNSET, label: "Unchanged" };
+    const tri = [unset, { value: "true", label: "On" }, { value: "false", label: "Off" }];
+    const screen = [text("min_width"), text("max_width"), text("media_query")];
+    const from = pick("from", [unset, ...PI_FROM_OPTIONS]);
+    if (kind === "panel") return [...screen, from, text("style", true)];
+    return [
+      ...screen,
+      from,
+      { name: "slide", selector: { number: { min: 0, max: 3000, step: 50, mode: "box" } } },
+      pick("close_button", tri),
+      pick("fill", tri),
+      { name: "command_timeout", selector: { number: { min: 0, mode: "box" } } },
+      text("panel_style", true),
+    ];
+  }
+
+  _condData(c) {
+    const o = piIsObject(c.options) ? c.options : {};
+    const str = (v) => (v === undefined || v === null ? "" : String(v));
+    const tri = (v) => (v === true ? "true" : v === false ? "false" : PI_UNSET);
+    return {
+      min_width: str(c.min_width),
+      max_width: str(c.max_width),
+      media_query: str(c.media_query),
+      from: typeof o.from === "string" ? o.from : PI_UNSET,
+      slide: typeof o.slide === "number" ? o.slide : undefined,
+      close_button: tri(o.close_button),
+      fill: tri(o.fill),
+      command_timeout: typeof o.command_timeout === "number" ? o.command_timeout : undefined,
+      panel_style: str(o.panel_style),
+      style: str(o.style),
+    };
+  }
+
+  /* A field that was not touched keeps the value as written (null, 767 as a number, anything else). */
+  _condMerge(orig, value) {
+    const was = this._condData(orig);
+    const out = { ...orig, condition: "screen" };
+    const opts = { ...(piIsObject(orig.options) ? orig.options : {}) };
+    const num = (v) => (v === "" || v === undefined || v === null || Number.isNaN(Number(v)) ? undefined : Number(v));
+    const put = (target, key, v) => {
+      if (v === undefined || v === "") delete target[key];
+      else target[key] = v;
+    };
+    for (const k of ["min_width", "max_width", "media_query"]) {
+      if (value[k] === was[k]) continue;
+      const t = String(value[k] === undefined || value[k] === null ? "" : value[k]).trim();
+      put(out, k, k !== "media_query" && /^\d+(\.\d+)?$/.test(t) ? Number(t) : t);
+    }
+    for (const k of ["from", "close_button", "fill"]) {
+      if (value[k] === was[k]) continue;
+      const v = value[k];
+      put(opts, k, v === PI_UNSET || v === undefined ? undefined : v === "true" ? true : v === "false" ? false : v);
+    }
+    for (const k of ["slide", "command_timeout"]) {
+      if (value[k] !== was[k]) put(opts, k, num(value[k]));
+    }
+    for (const k of ["panel_style", "style"]) {
+      if (value[k] === was[k]) continue;
+      put(opts, k, typeof value[k] === "string" && value[k].trim() !== "" ? value[k] : undefined);
+    }
+    out.options = opts;
+    return out;
+  }
+
+  _renderConds(kind) {
+    const host = this._condHost(kind);
+    if (!host) return;
+    const list = this._condList(kind);
+    if (!host._built) {
+      host._built = true;
+      host.setAttribute("outlined", "");
+      host.setAttribute("header", "Conditions");
+      host.header = "Conditions";
+      host.innerHTML = '<div class="condinner"><div class="help"></div><div class="condlist"></div><button class="addcond">Add a condition</button></div>';
+      host.querySelector(".help").textContent =
+        kind === "card"
+          ? "Change the card's options while the screen matches, for example slide in from the bottom on a phone. Later conditions win. Each needs a width or a media query and at least one option."
+          : "Change where this panel slides in from, or its CSS, while the screen matches. Each needs a width or a media query and an option.";
+      host.querySelector(".addcond").addEventListener("click", () => {
+        const seed = { condition: "screen", max_width: 767, options: { from: "bottom" } };
+        this._setConds(kind, [...this._condList(kind), seed]);
+      });
+    }
+    const box = host.querySelector(".condlist");
+    if (host._sig !== list.length) {
+      host._sig = list.length;
+      box.innerHTML = "";
+      list.forEach((_, r) => {
+        const b = document.createElement("div");
+        b.className = "condbox";
+        const f = document.createElement("ha-form");
+        f.computeLabel = (sc) => PI_COND_LABELS[sc.name] || PI_LABELS[sc.name] || sc.name;
+        f.computeHelper = (sc) => PI_COND_HELPERS[sc.name];
+        f.schema = this._condSchema(kind);
+        f.addEventListener("value-changed", (ev) => {
+          ev.stopPropagation();
+          const cur = this._condList(kind).slice();
+          if (!cur[r] || !ev.detail || !ev.detail.value) return;
+          cur[r] = this._condMerge(cur[r], ev.detail.value);
+          this._setConds(kind, cur);
+        });
+        const rm = document.createElement("button");
+        rm.className = "rmcond";
+        rm.textContent = "Remove this condition";
+        rm.addEventListener("click", () => {
+          const cur = this._condList(kind).slice();
+          cur.splice(r, 1);
+          this._setConds(kind, cur);
+        });
+        b.append(f, rm);
+        box.appendChild(b);
+      });
+    }
+    [...box.querySelectorAll("ha-form")].forEach((f, r) => {
+      f.data = this._condData(list[r] || {});
+      if (this._hass) f.hass = this._hass;
+    });
   }
 
   _picked(ev) {
@@ -1628,6 +1830,7 @@ class PopInCardEditor extends HTMLElement {
     data.default = this._config.default === undefined ? PI_NONE : this._config.default;
     this._form.data = data;
     this._form.schema = this._schema();
+    this._renderConds("card");
     const wantPanels = this._useCardEditor();
     if (!this._mode || (wantPanels && this._mode !== "panels") || (!wantPanels && this._mode !== "fallback")) {
       if (wantPanels) this._buildPanels();
@@ -1696,6 +1899,7 @@ if (!window.customCards.some((c) => c.type === "pop-in-card")) {
     type: "pop-in-card",
     name: "Pop-in Card",
     description: "A section of named panels that slide in on a command from a tile or on a trigger entity.",
+    preview: true,
     documentationURL: "https://github.com/wmandra/lovelace-pop-in-card",
   });
 }
