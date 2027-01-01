@@ -232,7 +232,7 @@ card-mod on a card still wins where it sets the same property, and both apply wh
 
 ## Styling
 
-CSS variables (card-mod or a theme): `--pop-in-card-slide` (set from `slide`), `--pop-in-card-close-size`, `--pop-in-card-close-offset`, `--pop-in-card-close-color`, `--pop-in-card-close-background`, `--pop-in-card-close-border`.
+The close button and the slide are set with CSS variables, listed with their defaults in [THEME_VARIABLES.md](THEME_VARIABLES.md). Set them in a theme or with card-mod.
 
 ## Not built yet
 
@@ -240,4 +240,4 @@ Swipe to close, swiping in from the edge, and squeezing neighbouring cards while
 
 ## Notes
 
-Tested in Chromium with stubbed Home Assistant elements. Not yet tried in a real dashboard, in Safari, or on a touch screen.
+Tested in Chromium with stubbed Home Assistant elements. It is also in daily use in the author's dashboard on a wall tablet, in Safari on a Mac and in the iPhone Companion app.
